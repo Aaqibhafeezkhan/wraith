@@ -14,6 +14,10 @@
  *     while streaming the generated file — halts further DB queries and closes
  *     + unlinks the temporary `.parquet` file with zero leftovers.
  *  5. Full multi-batch CSV and Parquet exports remain byte-for-byte consistent.
+ *  6. Disconnecting during the truncation probe (before any byte or temp
+ *     file) runs no batch query at all, in either format.
+ *  7. Disconnecting while the Parquet writer is closing still removes the
+ *     temp file instead of streaming it to a caller that has gone.
  */
 
 import express, { NextFunction, Request, Response } from "express";
@@ -304,6 +308,10 @@ describe("Export client-abort, backpressure, and temp cleanup (#399)", () => {
 
     // Backpressure must have halted the loop inside batch 1 before requesting batch 2.
     expect(batchQueries).toBe(1);
+    // And what reached the blocked consumer stays bounded by stream buffers,
+    // nowhere near the ~500 KB the full 2,000-row export would occupy.
+    const bufferedBytes = slowRes.chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+    expect(bufferedBytes).toBeLessThan(65_536);
 
     // Release consumer: loop resumes on drain and streams every remaining row cleanly.
     slowRes.release();
@@ -435,6 +443,135 @@ describe("Export client-abort, backpressure, and temp cleanup (#399)", () => {
       expect(trackedOutputs).toHaveLength(1);
       expect(trackedOutputs[0].closed).toBe(true);
       expect(fs.existsSync(trackedOutputs[0].path)).toBe(false);
+      expect(errors).toHaveLength(0);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it.each(["/transfers.csv", "/transfers.parquet"])(
+    "%s: disconnecting during the truncation probe runs no batch query and creates no temp file",
+    async (routePath) => {
+      const dataset = createDataset(3000);
+      let batchQueries = 0;
+      let probeEntered!: () => void;
+      const probeEnteredPromise = new Promise<void>((resolve) => {
+        probeEntered = resolve;
+      });
+      let releaseProbe!: () => void;
+      const probeGate = new Promise<void>((resolve) => {
+        releaseProbe = resolve;
+      });
+
+      mockFindMany.mockImplementation(async (args: FindManyArgs) => {
+        if (isProbeQuery(args)) {
+          probeEntered();
+          await probeGate;
+          return sliceDataset(dataset, args);
+        }
+        batchQueries++;
+        return sliceDataset(dataset, args);
+      });
+
+      const errors: unknown[] = [];
+      const { server, port } = await startServer((err) => errors.push(err));
+
+      try {
+        const req = http.get(`http://127.0.0.1:${port}${routePath}?maxRows=3000`);
+        req.on("error", () => {
+          // Expected on client-initiated destroy()
+        });
+
+        await probeEnteredPromise;
+        req.destroy();
+        await new Promise((r) => setTimeout(r, 30));
+        releaseProbe();
+        await new Promise((r) => setTimeout(r, 80));
+
+        expect(batchQueries).toBe(0);
+        expect(trackedOutputs).toHaveLength(0);
+        expect(errors).toHaveLength(0);
+      } finally {
+        releaseProbe();
+        await new Promise<void>((resolve) => server.close(() => resolve()));
+      }
+    },
+  );
+
+  it("Parquet: deletes the temp file when client disconnects while the writer is closing", async () => {
+    const dataset = createDataset(10);
+    let batchQueries = 0;
+    mockFindMany.mockImplementation(async (args: FindManyArgs) => {
+      if (isProbeQuery(args)) return sliceDataset(dataset, args);
+      batchQueries++;
+      return sliceDataset(dataset, args);
+    });
+
+    let closeEntered!: () => void;
+    const closeEnteredPromise = new Promise<void>((resolve) => {
+      closeEntered = resolve;
+    });
+    let releaseClose!: () => void;
+    const closeGate = new Promise<void>((resolve) => {
+      releaseClose = resolve;
+    });
+    const originalClose = parquet.ParquetWriter.prototype.close;
+    (jest.spyOn(parquet.ParquetWriter.prototype, "close") as jest.Mock).mockImplementation(
+      async function (this: unknown) {
+        closeEntered();
+        await closeGate;
+        return originalClose.call(this);
+      },
+    );
+
+    const errors: unknown[] = [];
+    const { server, port } = await startServer((err) => errors.push(err));
+
+    try {
+      const req = http.get(`http://127.0.0.1:${port}/transfers.parquet?maxRows=10`);
+      req.on("error", () => {
+        // Expected on client-initiated destroy()
+      });
+
+      await closeEnteredPromise;
+      req.destroy();
+      await new Promise((r) => setTimeout(r, 30));
+      releaseClose();
+      await new Promise((r) => setTimeout(r, 120));
+
+      expect(batchQueries).toBe(1);
+      expect(trackedOutputs).toHaveLength(1);
+      expect(trackedOutputs[0].closed).toBe(true);
+      expect(fs.existsSync(trackedOutputs[0].path)).toBe(false);
+      expect(errors).toHaveLength(0);
+    } finally {
+      releaseClose();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  it("complete CSV export is byte-for-byte the expected output", async () => {
+    const dataset = createDataset(2);
+    mockFindMany.mockImplementation(async (args: FindManyArgs) => sliceDataset(dataset, args));
+
+    const errors: unknown[] = [];
+    const { server, port } = await startServer((err) => errors.push(err));
+
+    try {
+      const body = await new Promise<string>((resolve, reject) => {
+        http.get(`http://127.0.0.1:${port}/transfers.csv?maxRows=2`, (res) => {
+          expect(res.statusCode).toBe(200);
+          const chunks: Buffer[] = [];
+          res.on("data", (c: Buffer) => chunks.push(c));
+          res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        }).on("error", reject);
+      });
+
+      expect(body).toBe(
+        "id,contractId,eventType,fromAddress,toAddress,amount,displayAmount,ledger,ledgerClosedAt,txHash,eventId,isSac,createdAt\n" +
+          `1,${CONTRACT},transfer,${ALICE},${BOB},1001,1001,5001,2026-02-01T00:00:00.000Z,txhash-1,evt-000001,false,2026-02-01T00:00:01.000Z\n` +
+          `2,${CONTRACT},transfer,${ALICE},${BOB},1002,1002,5002,2026-02-01T00:00:00.000Z,txhash-2,evt-000002,true,2026-02-01T00:00:01.000Z`,
+      );
       expect(errors).toHaveLength(0);
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
