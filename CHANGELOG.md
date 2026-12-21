@@ -32,6 +32,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Breaking for browser clients.** A deployment with no `CORS_ALLOWED_ORIGINS` set lets no browser origin call those surfaces; add your web wallet's origin to it. Requests with no `Origin` header are unaffected, so the mobile app, server-to-server callers and `curl` keep working as they did.
   - `POST /webhooks/linq` is the payout provider's callback: it gets no CORS headers, and it is never refused by the origin policy, so a payment rail cannot stop working because the list changed.
 
+### Fixed
+- **A typo in `NETWORKS` or in a contract list is no longer accepted without a word** (#452). `NETWORKS=testnet,mainet` now logs one start-up warning naming `mainet` (and still runs testnet), instead of silently indexing one chain while the operator believes both are running. The SAC, NFT, LP-pool and stealth-announcer contract lists now share one parser that trims, de-duplicates and checks each id with `StrKey.isValidContract`: a truncated id or a `G…` account address is dropped with one warning naming the variable and the entry, rather than reaching the RPC, where a single bad id fails the whole `getEvents` request for every contract on that network. Valid ids in the same list are still watched, warnings repeat at most once per variable per bad entry per process, and a configured SAC list with no valid entry left no longer falls back to the testnet default — the existing "no contracts to watch" path skips that network loudly. Nothing here stops the process.
+
 ## [1.1.0] — PR #6
 
 ### Added

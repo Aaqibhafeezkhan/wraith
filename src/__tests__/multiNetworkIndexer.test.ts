@@ -30,6 +30,18 @@ import { getRpc, validateNetworkConfig, _resetRpcClients } from "../rpc";
 import { currentNetwork, enabledNetworks, parseNetwork } from "../network";
 import { prisma } from "../db";
 
+// Well-formed contract ids that belong to nobody: since #452 the resolvers
+// drop anything that fails StrKey.isValidContract, so the placeholder
+// strings these cases used before would now be (correctly) discarded.
+const CNAMES = StrKey.encodeContract(Buffer.alloc(32, 31));
+const CVEILIANS = StrKey.encodeContract(Buffer.alloc(32, 32));
+const CSHARED = StrKey.encodeContract(Buffer.alloc(32, 33));
+const CMAIN1 = StrKey.encodeContract(Buffer.alloc(32, 34));
+const CMAIN2 = StrKey.encodeContract(Buffer.alloc(32, 35));
+const CLEGACY = StrKey.encodeContract(Buffer.alloc(32, 36));
+const CNFT_SHARED = StrKey.encodeContract(Buffer.alloc(32, 37));
+const CNFT_T = StrKey.encodeContract(Buffer.alloc(32, 38));
+
 const ENV_KEYS = [
   "NETWORKS",
   "STELLAR_NETWORK",
@@ -134,44 +146,44 @@ describe("per-network watch lists", () => {
   });
 
   it("watches only the named NFT contracts on mainnet, with no SAC added", () => {
-    process.env.NFT_CONTRACT_IDS_MAINNET = "CNAMES,CVEILIANS";
-    expect(resolveWatchedContractIds("mainnet")).toEqual(["CNAMES", "CVEILIANS"]);
+    process.env.NFT_CONTRACT_IDS_MAINNET = `${CNAMES},${CVEILIANS}`;
+    expect(resolveWatchedContractIds("mainnet")).toEqual([CNAMES, CVEILIANS]);
     expect(resolveWatchedContractIds("mainnet")).not.toContain(DEFAULT_XLM_SAC_MAINNET);
   });
 
   it("prefers the per-network env var over the shared one", () => {
-    process.env.SAC_CONTRACT_IDS = "CSHARED";
-    process.env.SAC_CONTRACT_IDS_MAINNET = "CMAIN1,CMAIN2";
+    process.env.SAC_CONTRACT_IDS = CSHARED;
+    process.env.SAC_CONTRACT_IDS_MAINNET = `${CMAIN1},${CMAIN2}`;
 
-    expect(resolveSacContractIds("mainnet")).toEqual(["CMAIN1", "CMAIN2"]);
+    expect(resolveSacContractIds("mainnet")).toEqual([CMAIN1, CMAIN2]);
     // testnet has no override, so it still sees the shared value
-    expect(resolveSacContractIds("testnet")).toEqual(["CSHARED"]);
+    expect(resolveSacContractIds("testnet")).toEqual([CSHARED]);
   });
 
   it("still honours the legacy CONTRACT_IDS alias", () => {
-    process.env.CONTRACT_IDS = "CLEGACY";
-    expect(resolveSacContractIds("testnet")).toEqual(["CLEGACY"]);
+    process.env.CONTRACT_IDS = CLEGACY;
+    expect(resolveSacContractIds("testnet")).toEqual([CLEGACY]);
   });
 
   it("resolves NFT watch lists per network", () => {
-    process.env.NFT_CONTRACT_IDS = "CNFT_SHARED";
-    process.env.NFT_CONTRACT_IDS_TESTNET = "CNFT_T";
+    process.env.NFT_CONTRACT_IDS = CNFT_SHARED;
+    process.env.NFT_CONTRACT_IDS_TESTNET = CNFT_T;
 
-    expect(resolveNftContractIds("testnet")).toEqual(["CNFT_T"]);
-    expect(resolveNftContractIds("mainnet")).toEqual(["CNFT_SHARED"]);
+    expect(resolveNftContractIds("testnet")).toEqual([CNFT_T]);
+    expect(resolveNftContractIds("mainnet")).toEqual([CNFT_SHARED]);
   });
 
   it("treats an empty per-network var as unset, not as an empty watch list", () => {
     // .env.example declares SAC_CONTRACT_IDS_TESTNET= / NFT_CONTRACT_IDS_TESTNET=
     // as blank placeholders (#174). Anyone who copies it and fills in only the
     // shared var would otherwise get an empty list for every network.
-    process.env.SAC_CONTRACT_IDS = "CSHARED";
+    process.env.SAC_CONTRACT_IDS = CSHARED;
     process.env.SAC_CONTRACT_IDS_TESTNET = "";
-    process.env.NFT_CONTRACT_IDS = "CNFT_SHARED";
+    process.env.NFT_CONTRACT_IDS = CNFT_SHARED;
     process.env.NFT_CONTRACT_IDS_TESTNET = "";
 
-    expect(resolveSacContractIds("testnet")).toEqual(["CSHARED"]);
-    expect(resolveNftContractIds("testnet")).toEqual(["CNFT_SHARED"]);
+    expect(resolveSacContractIds("testnet")).toEqual([CSHARED]);
+    expect(resolveNftContractIds("testnet")).toEqual([CNFT_SHARED]);
   });
 
   it("includes configured LP pools in the RPC watch list and passes them to fetchEvents (#443)", async () => {
@@ -326,7 +338,7 @@ describe("loop state isolation", () => {
 
   it("starts mainnet once it has an RPC and a named contract", () => {
     process.env.SOROBAN_RPC_URL_MAINNET = "https://mainnet.example.invalid";
-    process.env.NFT_CONTRACT_IDS_MAINNET = "CNAMES";
+    process.env.NFT_CONTRACT_IDS_MAINNET = CNAMES;
 
     expect(planNetworks(["testnet", "mainnet"])).toEqual(["testnet", "mainnet"]);
   });

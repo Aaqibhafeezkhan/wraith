@@ -9,12 +9,25 @@
  *  - SAC_CONTRACT_IDS takes precedence over CONTRACT_IDS when both set
  */
 
-import { Asset, Networks } from '@stellar/stellar-sdk';
+import { Asset, Networks, StrKey } from '@stellar/stellar-sdk';
 import {
   resolveSacContractIds,
   DEFAULT_XLM_SAC_MAINNET,
   DEFAULT_XLM_SAC_TESTNET,
 } from '../indexer';
+
+// Well-formed contract ids that belong to nobody. Since #452 the resolver
+// drops anything that fails StrKey.isValidContract, so placeholder strings
+// like 'CONTRACT_A' no longer survive it — these tests are about list
+// handling, so they use valid ids built the way ingestParity.test.ts does.
+const CONTRACT_A = StrKey.encodeContract(Buffer.alloc(32, 21));
+const CONTRACT_B = StrKey.encodeContract(Buffer.alloc(32, 22));
+const CONTRACT_C = StrKey.encodeContract(Buffer.alloc(32, 23));
+const LEGACY_CONTRACT_A = StrKey.encodeContract(Buffer.alloc(32, 24));
+const LEGACY_CONTRACT_B = StrKey.encodeContract(Buffer.alloc(32, 25));
+const NEW_CONTRACT_A = StrKey.encodeContract(Buffer.alloc(32, 26));
+const CUSTOM_CONTRACT = StrKey.encodeContract(Buffer.alloc(32, 27));
+const LEGACY_CONTRACT = StrKey.encodeContract(Buffer.alloc(32, 28));
 
 // Save original env and restore after each test
 const ORIGINAL_ENV = process.env;
@@ -36,37 +49,37 @@ afterAll(() => {
 // ── SAC_CONTRACT_IDS env var ──────────────────────────────────────────────────
 describe('resolveSacContractIds — SAC_CONTRACT_IDS env var', () => {
   it('returns a single contract ID when SAC_CONTRACT_IDS contains one value', () => {
-    process.env.SAC_CONTRACT_IDS = 'CONTRACT_A';
-    expect(resolveSacContractIds()).toEqual(['CONTRACT_A']);
+    process.env.SAC_CONTRACT_IDS = CONTRACT_A;
+    expect(resolveSacContractIds()).toEqual([CONTRACT_A]);
   });
 
   it('returns multiple contract IDs when SAC_CONTRACT_IDS contains a comma-separated list', () => {
-    process.env.SAC_CONTRACT_IDS = 'CONTRACT_A,CONTRACT_B,CONTRACT_C';
-    expect(resolveSacContractIds()).toEqual(['CONTRACT_A', 'CONTRACT_B', 'CONTRACT_C']);
+    process.env.SAC_CONTRACT_IDS = `${CONTRACT_A},${CONTRACT_B},${CONTRACT_C}`;
+    expect(resolveSacContractIds()).toEqual([CONTRACT_A, CONTRACT_B, CONTRACT_C]);
   });
 
   it('trims whitespace from each contract ID', () => {
-    process.env.SAC_CONTRACT_IDS = '  CONTRACT_A , CONTRACT_B  ';
-    expect(resolveSacContractIds()).toEqual(['CONTRACT_A', 'CONTRACT_B']);
+    process.env.SAC_CONTRACT_IDS = `  ${CONTRACT_A} , ${CONTRACT_B}  `;
+    expect(resolveSacContractIds()).toEqual([CONTRACT_A, CONTRACT_B]);
   });
 
   it('filters out empty entries produced by trailing/double commas', () => {
-    process.env.SAC_CONTRACT_IDS = 'CONTRACT_A,,CONTRACT_B,';
-    expect(resolveSacContractIds()).toEqual(['CONTRACT_A', 'CONTRACT_B']);
+    process.env.SAC_CONTRACT_IDS = `${CONTRACT_A},,${CONTRACT_B},`;
+    expect(resolveSacContractIds()).toEqual([CONTRACT_A, CONTRACT_B]);
   });
 });
 
 // ── Legacy CONTRACT_IDS fallback ─────────────────────────────────────────────
 describe('resolveSacContractIds — legacy CONTRACT_IDS fallback', () => {
   it('falls back to CONTRACT_IDS when SAC_CONTRACT_IDS is unset', () => {
-    process.env.CONTRACT_IDS = 'LEGACY_CONTRACT_A,LEGACY_CONTRACT_B';
-    expect(resolveSacContractIds()).toEqual(['LEGACY_CONTRACT_A', 'LEGACY_CONTRACT_B']);
+    process.env.CONTRACT_IDS = `${LEGACY_CONTRACT_A},${LEGACY_CONTRACT_B}`;
+    expect(resolveSacContractIds()).toEqual([LEGACY_CONTRACT_A, LEGACY_CONTRACT_B]);
   });
 
   it('SAC_CONTRACT_IDS takes precedence over CONTRACT_IDS when both are set', () => {
-    process.env.SAC_CONTRACT_IDS = 'NEW_CONTRACT_A';
-    process.env.CONTRACT_IDS = 'LEGACY_CONTRACT_A';
-    expect(resolveSacContractIds()).toEqual(['NEW_CONTRACT_A']);
+    process.env.SAC_CONTRACT_IDS = NEW_CONTRACT_A;
+    process.env.CONTRACT_IDS = LEGACY_CONTRACT_A;
+    expect(resolveSacContractIds()).toEqual([NEW_CONTRACT_A]);
   });
 });
 
@@ -112,17 +125,17 @@ describe('resolveSacContractIds — default XLM SAC when no env var is set', () 
 
   it('does not default to XLM SAC when SAC_CONTRACT_IDS is explicitly set', () => {
     process.env.STELLAR_NETWORK = 'mainnet';
-    process.env.SAC_CONTRACT_IDS = 'CUSTOM_CONTRACT';
+    process.env.SAC_CONTRACT_IDS = CUSTOM_CONTRACT;
     const result = resolveSacContractIds();
-    expect(result).toEqual(['CUSTOM_CONTRACT']);
+    expect(result).toEqual([CUSTOM_CONTRACT]);
     expect(result).not.toContain(DEFAULT_XLM_SAC_MAINNET);
   });
 
   it('does not default to XLM SAC when legacy CONTRACT_IDS is set', () => {
     process.env.STELLAR_NETWORK = 'testnet';
-    process.env.CONTRACT_IDS = 'LEGACY_CONTRACT';
+    process.env.CONTRACT_IDS = LEGACY_CONTRACT;
     const result = resolveSacContractIds();
-    expect(result).toEqual(['LEGACY_CONTRACT']);
+    expect(result).toEqual([LEGACY_CONTRACT]);
     expect(result).not.toContain(DEFAULT_XLM_SAC_TESTNET);
   });
 });
@@ -139,7 +152,7 @@ describe('resolveSacContractIds — output shape', () => {
   });
 
   it('returns an array of non-empty strings', () => {
-    process.env.SAC_CONTRACT_IDS = 'CONTRACT_A,CONTRACT_B';
+    process.env.SAC_CONTRACT_IDS = `${CONTRACT_A},${CONTRACT_B}`;
     const ids = resolveSacContractIds();
     ids.forEach((id) => {
       expect(typeof id).toBe('string');
@@ -148,11 +161,11 @@ describe('resolveSacContractIds — output shape', () => {
   });
 
   it('is directly passable to fetchEventsSafe as the contractIds argument', () => {
-    process.env.SAC_CONTRACT_IDS = 'CCWAM1,CCWAM2';
+    process.env.SAC_CONTRACT_IDS = `${CONTRACT_A},${CONTRACT_B}`;
     const ids = resolveSacContractIds();
     // fetchEventsSafe signature: (from, to, contractIds: string[], batchSize)
     // Confirm shape is string[] with 2 entries
     expect(ids).toHaveLength(2);
-    expect(ids).toEqual(['CCWAM1', 'CCWAM2']);
+    expect(ids).toEqual([CONTRACT_A, CONTRACT_B]);
   });
 });

@@ -12,6 +12,7 @@ import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
 import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import { parseContractIdList } from "./utils/contractIds";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -24,9 +25,12 @@ export function resolveNftContractIds(network?: Network): string[] {
   // placeholders, and an empty string must fall through to the shared var
   // rather than shadow it. `??` only skips undefined, so copying the example
   // file would silently blank the watch list.
-  const raw =
-    process.env[`NFT_CONTRACT_IDS_${suffix}`] || process.env.NFT_CONTRACT_IDS || "";
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+  const perNetwork = `NFT_CONTRACT_IDS_${suffix}`;
+  const variableName = process.env[perNetwork] ? perNetwork : "NFT_CONTRACT_IDS";
+  const raw = process.env[perNetwork] || process.env.NFT_CONTRACT_IDS || "";
+  // Invalid ids are dropped with a warning naming the variable they came
+  // from; see parseContractIdList.
+  return parseContractIdList(raw, variableName);
 }
 
 // ─── SAC Contract IDs ─────────────────────────────────────────────────────────
@@ -42,11 +46,15 @@ export const DEFAULT_XLM_SAC_TESTNET =
  * Resolve the list of SAC contract IDs to watch.
  *
  * Priority order:
- *  1. SAC_CONTRACT_IDS env var (comma-separated, new canonical name)
- *  2. CONTRACT_IDS env var (legacy alias — retained for backwards-compatibility)
- *  3. Default: the native XLM SAC on **testnet only**. Mainnet has no default.
+ *  1. SAC_CONTRACT_IDS_<NETWORK> env var (comma-separated)
+ *  2. SAC_CONTRACT_IDS env var (shared, canonical name)
+ *  3. CONTRACT_IDS env var (legacy alias — retained for backwards-compatibility)
+ *  4. Default: the native XLM SAC on **testnet only**. Mainnet has no default.
  *
- * Any unset / empty value falls through to the next tier.
+ * Any unset / empty value falls through to the next tier. Entries that are
+ * not valid contract ids are dropped with a warning (see
+ * parseContractIdList); a configured list with no valid entry left returns
+ * empty rather than the default.
  *
  * Mainnet returns an empty list rather than its XLM SAC, on purpose. The
  * native SAC is the busiest contract on the public network: measured on
@@ -62,19 +70,31 @@ export function resolveSacContractIds(network?: Network): string[] {
   const net = resolveNetwork(network);
   const suffix = net.toUpperCase();
 
-  const raw =
-    process.env[`SAC_CONTRACT_IDS_${suffix}`] ||
-    process.env.SAC_CONTRACT_IDS ||
-    process.env.CONTRACT_IDS ||
-    "";
+  // First non-empty tier wins, as before; the name is kept so a warning
+  // about a bad id names the variable the operator actually set.
+  const candidates: Array<[string, string | undefined]> = [
+    [`SAC_CONTRACT_IDS_${suffix}`, process.env[`SAC_CONTRACT_IDS_${suffix}`]],
+    ["SAC_CONTRACT_IDS", process.env.SAC_CONTRACT_IDS],
+    ["CONTRACT_IDS", process.env.CONTRACT_IDS],
+  ];
+  const [variableName, raw] = candidates.find(([, value]) => value) ?? [
+    "SAC_CONTRACT_IDS",
+    "",
+  ];
 
-  const ids = raw
-    .split(",")
-    .map((s) => s.trim())
-    .filter(Boolean);
+  const ids = parseContractIdList(raw ?? "", variableName);
 
   if (ids.length > 0) {
     return ids;
+  }
+
+  // A list was configured but every entry was invalid and dropped (each with
+  // a warning). That is not "unset": falling back to the testnet default
+  // would silently watch a contract nobody named, and would hide the typo
+  // behind a running loop. Return nothing and let planNetworks' existing
+  // "no contracts to watch" path skip the network loudly.
+  if ((raw ?? "").split(",").some((entry) => entry.trim().length > 0)) {
+    return [];
   }
 
   // The default belongs to *this* network, not the process-wide one — with a
