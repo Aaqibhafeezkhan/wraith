@@ -313,6 +313,25 @@ export const ledgersSkippedTotal = new Counter({
 });
 
 /**
+ * Ledgers skipped when the indexer's start cursor is clamped forward to the
+ * RPC look-back window, per network.
+ *
+ * Unlike `ledgers_skipped_total` (single-ledger XDR decode failures), a clamp
+ * skips a contiguous range of ledgers on startup because the saved cursor or
+ * configured START_LEDGER is older than the RPC's retention window.
+ *
+ * Labelled by network only so cardinality stays bounded; the exact first and
+ * last skipped ledger numbers are emitted in the structured `indexer.ledger_gap`
+ * warning log.
+ */
+export const ledgersGapTotal = new Counter({
+  name: "ledgers_gap_total",
+  help: "Ledgers skipped by the indexer when clamping the start ledger to the RPC look-back window, per network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
  * Events dropped by the decoder, by network and reason.
  *
  * `reason` distinguishes the three drop sites:
