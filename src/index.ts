@@ -11,6 +11,7 @@ import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
+import { logTelegramAlertStartup } from "./linq/telegramAlert";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks } from "./network";
 import { ExpoClient } from "./push/expoClient";
@@ -312,6 +313,9 @@ async function main() {
   // The Discord roles bot. A no-op unless DISCORD_* is configured, and nothing
   // it does is awaited here: a broken bot must not hold up the service.
   startDiscordRolesJob();
+
+  // Log status of optional money-failure Telegram alerting.
+  logTelegramAlertStartup();
 
   // Seed token metadata for every served network before handling read paths.
   // API-only deployments skip the indexer, so without this explicit seed their

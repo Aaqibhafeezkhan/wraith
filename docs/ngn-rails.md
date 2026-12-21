@@ -544,6 +544,31 @@ instance can outlast that.
 | `OFFRAMP_LOOKUP_WINDOW_MS` | no (`900000`) | Offramp lookup window. |
 | `OFFRAMP_MAX_AMOUNT_NGN` | no (`10000000`) | Largest `amountNGN` an offramp order may carry. |
 | `OFFRAMP_MAX_AMOUNT_STABLECOIN` | no (`10000`) | Largest `amountStableCoin` an offramp order may carry. |
+| `TELEGRAM_BOT_TOKEN` | no | Telegram bot token from `@BotFather` for immediate money failure alerts. |
+| `TELEGRAM_ADMIN_CHAT_ID` | no | Numeric chat ID for admin `@Web3Sultan` (positive integer). |
+
+### Money failure alerts (Telegram)
+
+When a money-affecting failure occurs (an offramp payout is rejected, an onramp or bill order fails after payment, or webhook reconciliation gives up), `recordMoneyFailure` writes a durable row to `MoneyFailure`, increments `money_failures_total`, and sends an immediate Telegram alert to `@Web3Sultan`'s private chat.
+
+- **Send-only & Single Recipient:** Alerts go strictly to `TELEGRAM_ADMIN_CHAT_ID`. The bot accepts no incoming messages or commands.
+- **Once per incident:** Alerts fire once on the first occurrence of a `(network, kind, orderId)` tuple. Repeated webhook retries or status polls incrementing `occurrences` do not re-alert. If the database write fails, an alert is sent anyway.
+- **NDPA Compliance:** Messages contain only row identifiers (`network`, `rail`, `kind`, `orderId`, `publicId`, `providerCode`, `message`, `firstSeen`). Never NIN, bank details, or amounts. Text is HTML-escaped and capped at Telegram's 4096-character limit.
+- **Non-blocking & Best Effort:** Sends carry a 10s timeout, never throw, and never delay or fail webhooks or API callers.
+- **Telemetric monitoring:** Dispatches are tracked on `telegram_alerts_total{outcome="sent"|"failed"|"disabled"}`.
+
+#### Setup: Bot creation & `/start`
+
+A Telegram bot cannot message a user first, and Telegram's API rejects `@username` strings for private chat endpoints.
+
+1. Create a bot with `@BotFather` and copy the token into `TELEGRAM_BOT_TOKEN`.
+2. `@Web3Sultan` opens a chat with the newly created bot and sends `/start`.
+3. Add `TELEGRAM_BOT_TOKEN` to your local `.env` file (this file is git-ignored), then run the helper from the repository root. It loads the token from `.env`, so the token is not placed in shell history or command arguments:
+   ```bash
+   ./scripts/telegram-chat-id
+   ```
+4. Copy the resulting positive numeric ID into `TELEGRAM_ADMIN_CHAT_ID`.
+5. If either variable is unset, Telegram alerting is disabled as a no-op and logged once at startup.
 
 ## Schema convergence
 

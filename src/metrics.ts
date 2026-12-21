@@ -498,6 +498,19 @@ export const moneyFailuresTotal = new Counter({
 });
 
 /**
+ * Telegram alerts attempted for money failures.
+ *
+ * Bounded on purpose: outcome="sent" | "failed" | "disabled".
+ * An alert path that quietly stops working looks the same as a quiet week.
+ */
+export const telegramAlertsTotal = new Counter({
+  name: "telegram_alerts_total",
+  help: "Telegram alerts attempted for money failures",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+/**
  * The highest ledger the indexer has committed, per network.
  *
  * A gauge, not a counter: it is a position, and comparing it against the chain

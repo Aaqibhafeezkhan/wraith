@@ -30,6 +30,7 @@ import { Prisma } from "@prisma/client";
 import { when } from "../prismaWhen";
 import { moneyFailuresTotal } from "../metrics";
 import { endingsOf, type ProviderEnding } from "./providerStatus";
+import { sendTelegramMoneyFailureAlert } from "./telegramAlert";
 
 /**
  * The rails a failure can be on. Bounded on purpose — this is a metrics label
@@ -123,8 +124,11 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
   // still the alert. A database outage dims the table, not the signal.
   moneyFailuresTotal.inc({ network, rail, kind });
 
+  let isFirstOccurrence = false;
+  let firstSeen = new Date();
+
   try {
-    await prisma.moneyFailure.upsert({
+    const row = await prisma.moneyFailure.upsert({
       where: { network_kind_orderId: { network, kind, orderId } },
       create: {
         network,
@@ -142,6 +146,8 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
         occurrences: { increment: 1 },
       },
     });
+    isFirstOccurrence = row.occurrences === 1;
+    firstSeen = row.createdAt;
   } catch (err) {
     // Loud, because the incident record is now missing and only the metric
     // above can still raise the alarm. The error's name only: a database
@@ -151,5 +157,29 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
       `[money-failures] could not record ${kind} for order ${orderId}:`,
       (err as Error)?.name ?? "unknown error",
     );
+    // If the database write fails, send anyway: a duplicate beats silence.
+    isFirstOccurrence = true;
+  }
+
+  // Once per incident: alert on the first occurrence of a (network, kind, order).
+  // A webhook redelivery or status poll incrementing occurrences stays silent.
+  if (isFirstOccurrence) {
+    // Start the send without holding up an awaited webhook, status poll or order update.
+    // The sender catches transport failures; this final catch guards unexpected rejections.
+    void sendTelegramMoneyFailureAlert({
+      network,
+      rail,
+      kind,
+      orderId,
+      publicId: publicId ?? null,
+      providerCode: providerCode ?? null,
+      message,
+      firstSeen,
+    }).catch((err) => {
+      console.error(
+        "[money-failures] Telegram alert dispatch rejected:",
+        (err as Error)?.name ?? "unknown error",
+      );
+    });
   }
 }
