@@ -46,7 +46,7 @@ afterEach(() => {
 /**
  * One sample from the Prometheus exposition, by metric suffix and labels.
  *
- * Reading the rendered text rather than prom-client's `get()` keeps the test
+ * Reading the rendered text rather than @prometheus-io/client's `get()` keeps the test
  * about what a scraper actually sees.
  */
 function sample(

@@ -354,11 +354,15 @@ describe("a rejected payout", () => {
     await reconciled();
 
     const metric = await moneyFailuresTotal.get();
-    const sample = metric.values.find(
-      (v) => v.labels.rail === "offramp" && v.labels.kind === "payout_rejected",
-    );
+    // @prometheus-io/client's LabelValues distributes over the label-name
+    // union, so a multi-label metric's labels type as a union of single-key
+    // records; read them through one record type instead.
+    const sample = metric.values.find((v) => {
+      const labels = v.labels as Record<string, string | number>;
+      return labels.rail === "offramp" && labels.kind === "payout_rejected";
+    });
     expect(sample).toBeDefined();
-    expect(sample!.labels.network).toBe("testnet");
+    expect((sample!.labels as Record<string, string | number>).network).toBe("testnet");
     // Every label is drawn from a finite set — never an order id, an amount
     // or a provider message, which would grow /metrics until it cannot be
     // scraped.

@@ -12,7 +12,7 @@
  * access to anything of the member's.
  */
 
-import { Counter } from "prom-client";
+import { Counter } from "@prometheus-io/client";
 import { registry } from "../metrics";
 import { githubClientId, githubRepos, githubToken } from "./config";
 

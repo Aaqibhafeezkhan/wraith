@@ -55,7 +55,7 @@ jest.mock("../../db", () => ({
   },
 }));
 
-// ─── Mock metrics counter (prom-client throws outside a real registry) ───────
+// ─── Mock metrics counter (@prometheus-io/client throws outside a real registry) ───────
 
 const mockMoneyFailuresInc = jest.fn();
 const mockOrderTerminalInc = jest.fn();
