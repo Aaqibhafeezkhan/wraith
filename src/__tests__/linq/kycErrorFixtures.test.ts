@@ -78,6 +78,22 @@ function stubProvider(c: KycErrorCase): jest.Mock {
   return stub;
 }
 
+/**
+ * Only the `kyc_attempts_total` series lines from a /metrics dump.
+ *
+ * The privacy assertions below are scoped to these lines on purpose: the
+ * counter's labels are the whole record, so this is where a NIN or customer
+ * reference could ride along. Asserting against the entire dump is a false
+ * positive waiting to happen — TEST_NIN is eleven zeros, which occur
+ * naturally inside unrelated metric values and timestamps.
+ */
+function kycSeries(metricsText: string): string {
+  return metricsText
+    .split("\n")
+    .filter((line) => line.startsWith("kyc_attempts_total{"))
+    .join("\n");
+}
+
 beforeEach(() => {
   process.env.LINQ_API_KEY = "biz_live_test";
   process.env.NETWORKS = "testnet,mainnet";
@@ -258,8 +274,9 @@ describe("KYC outcomes are counted by documented code (#272)", () => {
     expect(text).toContain(`kyc_attempts_total{outcome="failure",code="${code}"} 1`);
     // The counter's labels are the whole record: no NIN, no customer
     // reference, and no provider prose may ride along into /metrics.
-    expect(text).not.toContain(TEST_NIN);
-    expect(text).not.toContain("veil_fixture_customer");
+    // Scoped to the series lines — see kycSeries.
+    expect(kycSeries(text)).not.toContain(TEST_NIN);
+    expect(kycSeries(text)).not.toContain("veil_fixture_customer");
   });
 
   it.each(asRows([...byKind("undocumented"), ...byKind("no_code")]))(
@@ -271,8 +288,8 @@ describe("KYC outcomes are counted by documented code (#272)", () => {
       const text = await renderMetrics();
       expect(text).toContain('kyc_attempts_total{outcome="failure",code="other"} 1');
       const providerCode = (c.provider.body as { code?: string } | undefined)?.code;
-      if (providerCode) expect(text).not.toContain(`code="${providerCode}"`);
-      expect(text).not.toContain(TEST_NIN);
+      if (providerCode) expect(kycSeries(text)).not.toContain(`code="${providerCode}"`);
+      expect(kycSeries(text)).not.toContain(TEST_NIN);
     },
   );
 
@@ -290,7 +307,8 @@ describe("KYC outcomes are counted by documented code (#272)", () => {
     expect(res.status).toBe(200);
     const text = await renderMetrics();
     expect(text).toContain('kyc_attempts_total{outcome="success",code="none"} 1');
-    expect(text).not.toContain(TEST_NIN);
+    expect(kycSeries(text)).not.toContain(TEST_NIN);
+    expect(kycSeries(text)).not.toContain("veil_fixture_customer");
   });
 
   it("counts the route's own format check, which never reaches the provider", async () => {
