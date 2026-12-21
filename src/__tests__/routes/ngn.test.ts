@@ -317,7 +317,14 @@ describe("the server refuses a mispriced order", () => {
   it("accepts the right rate", async () => {
     (createOnrampOrder as jest.Mock).mockResolvedValue({
       orderId: "o1",
+      customerRef: "u",
+      accountNumber: "0123456789",
+      bankName: "Example Bank",
+      accountName: "Example",
       amountNgn: 290,
+      amountStableCoin: 1,
+      fee: 0,
+      expiresAt: "2026-10-02T19:00:00Z",
       status: "pending",
     });
     const res = await mainnet(request(makeApp()).post("/ngn/onramp/orders").send(order(290)));
@@ -341,7 +348,14 @@ describe("the server refuses a mispriced order", () => {
   it("tolerates ordinary drift while the user sits on the confirm screen", async () => {
     (createOnrampOrder as jest.Mock).mockResolvedValue({
       orderId: "o1",
+      customerRef: "u",
+      accountNumber: "0123456789",
+      bankName: "Example Bank",
+      accountName: "Example",
       amountNgn: 290,
+      amountStableCoin: 1,
+      fee: 0,
+      expiresAt: "2026-10-02T19:00:00Z",
       status: "pending",
     });
     const res = await mainnet(request(makeApp()).post("/ngn/onramp/orders").send(order(300)));
@@ -450,7 +464,14 @@ describe("amounts are checked before any rate fetch or provider call", () => {
   it("accepts a plain decimal string on an onramp order", async () => {
     (createOnrampOrder as jest.Mock).mockResolvedValue({
       orderId: "o1",
+      customerRef: "u",
+      accountNumber: "0123456789",
+      bankName: "Example Bank",
+      accountName: "Example",
       amountNgn: 290,
+      amountStableCoin: 1,
+      fee: 0,
+      expiresAt: "2026-10-02T19:00:00Z",
       status: "pending",
     });
 
@@ -655,7 +676,16 @@ describe("status lookups require both identifiers", () => {
   });
 
   it("passes both through when supplied", async () => {
-    (getOnrampStatus as jest.Mock).mockResolvedValue({ orderId: "47ca0421", status: "completed" });
+    (getOnrampStatus as jest.Mock).mockResolvedValue({
+      orderId: "47ca0421",
+      customerRef: "user_789",
+      status: "completed",
+      amount: 6,
+      amountNgn: 8137,
+      bankName: "Example Bank",
+      accountNumber: "0123456789",
+      accountName: "Example",
+    });
 
     const res = await mainnet(
       request(makeApp()).get("/ngn/onramp/orders/47ca0421?customerRef=user_789"),
@@ -872,6 +902,7 @@ describe("falling back to our own record", () => {
     (getBillStatus as jest.Mock).mockRejectedValue(new LinqError("Could not reach Linq", 502));
     (findNgnOrder as jest.Mock).mockResolvedValue({
       orderId: "9e4b1f2a",
+      customerRef: "u",
       status: "initiated",
       kind: "bill",
       coin: "xlm",
@@ -1181,7 +1212,14 @@ describe("rate limiting on creating routes", () => {
     });
     (createOnrampOrder as jest.Mock).mockResolvedValue({
       orderId: "o1",
+      customerRef: "u",
+      accountNumber: "0123456789",
+      bankName: "Example Bank",
+      accountName: "Example",
       amountNgn: 290,
+      amountStableCoin: 1,
+      fee: 0,
+      expiresAt: "2026-10-02T19:00:00Z",
       status: "awaiting payment",
     });
     (payBill as jest.Mock).mockResolvedValue({

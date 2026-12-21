@@ -1304,6 +1304,24 @@ curl "http://localhost:3000/ngn/bills/data-bundles?provider=MTN"
 }
 ```
 
+The money-moving naira routes are documented in the OpenAPI spec, with
+request, response and error shapes; `docs/ngn-rails.md` is the prose version.
+All are mainnet only and answer failures as `{ error, code }`:
+
+| Route | Purpose |
+| ----- | ------- |
+| `POST /ngn/customers` | Provision a customer once per person; safe to repeat |
+| `POST /ngn/customers/kyc` | Verify a customer by NIN (never stored, logged or returned) |
+| `GET /ngn/onramp/rate?coin=xlm` | Current naira rate per unit of `coin` (`xlm` or `usdc`) |
+| `POST /ngn/onramp/orders` | Create an order; returns the bank account to pay into |
+| `GET /ngn/onramp/orders/:orderId?customerRef=<customer-ref>` | Onramp order status; both identifiers required |
+| `POST /ngn/bills` | Create a bill order; returns the deposit address to pay |
+| `GET /ngn/bills/:orderId?customerRef=<customer-ref>` | Bill order status; both identifiers required |
+
+A status answer marked `stale: true` is our last recorded status while the
+provider is unreachable, not a live one, and omits the fields only the
+provider holds (bank details on an onramp, the deposit `wallet` on a bill).
+
 > The fee routes (`GET /fees`) are deliberately not described in this section;
 > issue #417 covers their documentation.
 
