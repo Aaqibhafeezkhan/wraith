@@ -39,6 +39,7 @@
  */
 
 import { LinqError, linqCall, linqTransport, retryOnProviderFailure, TOTAL_BUDGET_MS } from "./http";
+import { recordKycFailure, recordKycSuccess } from "../metrics";
 
 export { unexplainedFailure } from "./http";
 
@@ -288,6 +289,25 @@ export function isRetryableKycFailure(err: unknown): boolean {
  * do not resend blind; the original failure is reported.
  */
 export async function submitCustomerKyc(
+  customerRef: string,
+  nin: string,
+): Promise<CustomerKycResult> {
+  // Counted once per submission, by its final result (#272): a retryable
+  // provider failure that a retry (or the status check) recovers from is a
+  // success here, not a failure plus a success. Only the provider's code is
+  // recorded, bucketed to the documented set in metrics.ts — never the NIN,
+  // the customer reference, or the provider's message.
+  try {
+    const result = await submitCustomerKycWithRetries(customerRef, nin);
+    recordKycSuccess();
+    return result;
+  } catch (err) {
+    recordKycFailure(err instanceof LinqError ? err.code : undefined);
+    throw err;
+  }
+}
+
+async function submitCustomerKycWithRetries(
   customerRef: string,
   nin: string,
 ): Promise<CustomerKycResult> {

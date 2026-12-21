@@ -44,6 +44,7 @@ import rateLimit, { type RateLimitRequestHandler } from "express-rate-limit";
 
 import { requestNetwork } from "../middleware/network";
 import {
+  recordKycFailure,
   recordOrderCreated,
   recordOrderTerminal,
   terminalStatusOf,
@@ -793,6 +794,10 @@ export function createNgnRouter(
     // apps wrote for it was unreachable in practice and a typo fell through to
     // their generic 400 copy. Same condition, same code: not a mapping.
     if (!/^\d{11}$/.test(nin)) {
+      // Counted like a provider refusal (#272): this check catches the
+      // condition almost every time, so leaving it out would make
+      // invalid_nin_format look rare when it is merely answered locally.
+      recordKycFailure("invalid_nin_format");
       sendError(res, 400, "invalid_nin_format", "A NIN is 11 digits");
       return;
     }

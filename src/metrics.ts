@@ -478,6 +478,61 @@ export function recordOrderTerminal(rail: OrderRail, status: string): void {
 }
 
 /**
+ * The provider's documented KYC failure codes (#272), as enumerated in
+ * `fixtures/linq/kyc-errors.json`. This list is the whole label vocabulary:
+ * a code the provider has not documented must never become a label verbatim,
+ * or a provider that starts minting codes (or echoing request data in one)
+ * grows `/metrics` without bound.
+ */
+export const KYC_DOCUMENTED_CODES = [
+  "invalid_nin_format",
+  "nin_already_used",
+  "nin_verification_failed",
+  "kyc_provider_error",
+  "kyc_internal_error",
+] as const;
+
+export type KycDocumentedCode = (typeof KYC_DOCUMENTED_CODES)[number];
+
+/** Bucket any provider code into the documented set, or `other`. */
+export function kycCodeLabel(code: string | null | undefined): KycDocumentedCode | "other" {
+  return (KYC_DOCUMENTED_CODES as readonly string[]).includes(code ?? "")
+    ? (code as KycDocumentedCode)
+    : "other";
+}
+
+/**
+ * KYC submissions by final result (#272).
+ *
+ * The fixtures pin every documented failure code, but nothing counted which
+ * ones actually happen, so a verification rail failing for everyone looked
+ * like nobody signing up. `outcome` is success/failure; `code` is the
+ * documented provider code on failure, `other` for an undocumented or absent
+ * code, and `none` on success. Nothing else is labelled — never the NIN
+ * (personal data under the NDPA), the customer reference, or the provider's
+ * prose message.
+ */
+export const kycAttemptsTotal = new Counter({
+  name: "kyc_attempts_total",
+  help: "KYC submissions by outcome and documented provider error code (other = undocumented or absent, none = success)",
+  labelNames: ["outcome", "code"] as const,
+  registers: [registry],
+});
+
+/** Record one KYC submission that verified. */
+export function recordKycSuccess(): void {
+  kycAttemptsTotal.inc({ outcome: "success", code: "none" });
+}
+
+/**
+ * Record one KYC submission that failed. `code` is the provider's code as
+ * received; it is bucketed here so no caller can widen the label set.
+ */
+export function recordKycFailure(code: string | null | undefined): void {
+  kycAttemptsTotal.inc({ outcome: "failure", code: kycCodeLabel(code) });
+}
+
+/**
  * Money-affecting failures: failed orders, rejected payouts, and webhook
  * events reconciliation gave up on.
  *

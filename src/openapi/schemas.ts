@@ -249,6 +249,13 @@ export const statusResponseSchema = z.object({
     }).passthrough()
   ).optional(),
   status: z.enum(["healthy", "degraded"]),
+  /** Naira rail configuration only — presence of the provider key, never a provider call (#283). Distinct from indexer health. */
+  rails: z.object({
+    configured: z.boolean().openapi({
+      description:
+        "True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works.",
+    }),
+  }),
   dependencies: z.array(dependencyStatusSchema),
 }).passthrough();
 

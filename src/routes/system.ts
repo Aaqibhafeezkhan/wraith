@@ -14,7 +14,7 @@ import {
   isIndexerRunning,
   getIndexerUnstartedReason,
 } from "../indexer";
-import { getDependencyStatus, dependencyStatusBoundMs } from "../dependencies";
+import { getDependencyStatus, dependencyStatusBoundMs, railsConfigured } from "../dependencies";
 import { cacheStatus } from "../cache/redis";
 
 /**
@@ -174,6 +174,7 @@ export function createSystemRouter(): Router {
           status: "down",
           error: "Database unavailable",
           code: "internal_error",
+          rails: { configured: railsConfigured() },
         });
         return;
       }
@@ -238,6 +239,11 @@ export function createSystemRouter(): Router {
           lagLedgers: latestLedger - (lastIndexedLedger ?? latestLedger),
           ...stats,
           networks: byNetwork,
+          // Rail configuration, distinct from indexer health above and from
+          // the observed dependency outcomes below (#283): configured says
+          // the key is present, nothing about whether it works, and reading
+          // it makes no provider call.
+          rails: { configured: dependencies.railsConfigured },
           dependencies,
           dependency_status_bound_ms: dependencyStatusBoundMs,
           cache: cacheStatus(),
@@ -262,6 +268,11 @@ export function createSystemRouter(): Router {
           // usually true of one chain only, and the top-level nulls above
           // cannot say which.
           networks: byNetwork,
+          // Rail configuration, distinct from indexer health above and from
+          // the observed dependency outcomes below (#283): configured says
+          // the key is present, nothing about whether it works, and reading
+          // it makes no provider call.
+          rails: { configured: dependencies.railsConfigured },
           dependencies,
           dependency_status_bound_ms: dependencyStatusBoundMs,
           cache: cacheStatus(),

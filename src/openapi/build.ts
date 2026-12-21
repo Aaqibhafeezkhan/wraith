@@ -227,6 +227,10 @@ registry.registerPath({
   method: "get",
   path: "/transfers/address/{address}/export.csv",
   summary: "Export transfers to CSV",
+  description:
+    "Streams up to 10,000 transfers for the address as CSV, read in batches. " +
+    "When more rows match than the cap, the response carries X-Truncated: true " +
+    "and X-Row-Limit: 10000 so the file never silently stops short.",
   request: {
     params: addressPathSchema,
     query: transferQueryOnlySchema.omit({ limit: true, offset: true, cursor: true, $filter: true, $select: true }),
@@ -234,6 +238,16 @@ registry.registerPath({
   responses: {
     200: {
       description: "CSV export",
+      headers: {
+        "X-Truncated": {
+          description: "Present as `true` only when the 10,000-row cap cut the result",
+          schema: { type: "string", enum: ["true"] },
+        },
+        "X-Row-Limit": {
+          description: "The row cap the result was cut at; present only with X-Truncated",
+          schema: { type: "integer", example: 10000 },
+        },
+      },
       content: {
         "text/csv": {
           schema: { type: "string", format: "binary" },

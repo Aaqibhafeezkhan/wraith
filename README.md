@@ -747,7 +747,9 @@ curl http://localhost:3000/status
   "networks": {
     "testnet": { "lastIndexedLedger": 5842100, "latestLedger": 5842102, "lagLedgers": 2, "running": true }
   },
+  "rails": { "configured": true },
   "dependencies": {
+    "railsConfigured": true,
     "railsUsable": true,
     "dependencies": {},
     "boundMs": 900000
@@ -770,6 +772,11 @@ single response shows one chain falling behind while the other is healthy.
 
 When RPC or rails are impaired, the route responds with HTTP 200 and `"status": "degraded"`,
 setting `stale: true`, `as_of_ledger`, and the `X-Data-Stale: true` response header.
+
+`rails.configured` reports whether the naira rails are configured on this
+deployment (the provider key is present). It is configuration only — `/status`
+never calls the provider to answer it — and it is distinct from indexer
+health: both can be true or false independently.
 
 `dependencies` reports passive observations from real provider calls (never
 live probes) within `dependency_status_bound_ms`. Observations are

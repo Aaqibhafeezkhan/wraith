@@ -863,6 +863,18 @@
                         "degraded"
                       ]
                     },
+                    "rails": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "boolean",
+                          "description": "True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works."
+                        }
+                      },
+                      "required": [
+                        "configured"
+                      ]
+                    },
                     "dependencies": {
                       "type": "array",
                       "items": {
@@ -915,6 +927,7 @@
                     "latestLedger",
                     "lagLedgers",
                     "status",
+                    "rails",
                     "dependencies"
                   ],
                   "additionalProperties": {
@@ -2143,6 +2156,7 @@
     "/transfers/address/{address}/export.csv": {
       "get": {
         "summary": "Export transfers to CSV",
+        "description": "Streams up to 10,000 transfers for the address as CSV, read in batches. When more rows match than the cap, the response carries X-Truncated: true and X-Row-Limit: 10000 so the file never silently stops short.",
         "parameters": [
           {
             "schema": {
@@ -2263,6 +2277,24 @@
         "responses": {
           "200": {
             "description": "CSV export",
+            "headers": {
+              "X-Truncated": {
+                "description": "Present as `true` only when the 10,000-row cap cut the result",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              },
+              "X-Row-Limit": {
+                "description": "The row cap the result was cut at; present only with X-Truncated",
+                "schema": {
+                  "type": "integer",
+                  "example": 10000
+                }
+              }
+            },
             "content": {
               "text/csv": {
                 "schema": {
