@@ -24,7 +24,7 @@ body {
 }
 
 .dashboard-container {
-  max-width: 1000px;
+  max-width: 1400px;
   margin: 0 auto;
   padding: 2rem;
 }
@@ -51,9 +51,26 @@ body {
   -webkit-text-fill-color: transparent;
 }
 
+.header-note,
+.section-note {
+  margin: 0;
+  color: var(--text-secondary);
+  line-height: 1.5;
+}
+
+.section-note {
+  margin: -0.75rem 0 1.5rem;
+}
+
 .search-form {
   display: flex;
   gap: 1rem;
+}
+
+@media (max-width: 720px) {
+  .search-form {
+    flex-direction: column;
+  }
 }
 
 .search-form input {
@@ -138,12 +155,21 @@ body {
 }
 
 .token-id {
+  display: inline-block;
   font-family: monospace;
   background: rgba(255, 255, 255, 0.1);
   padding: 0.25rem 0.5rem;
   border-radius: 6px;
-  font-size: 0.875rem;
+  font-size: 0.75rem;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.address-cell {
+  font-size: 0.75rem;
+  max-width: 18rem;
+  overflow-wrap: anywhere;
+  word-break: break-all;
 }
 
 .balance-display {
@@ -201,12 +227,13 @@ body {
 
 .transfers-table {
   width: 100%;
+  min-width: 1100px;
   border-collapse: collapse;
   text-align: left;
 }
 
 .transfers-table th {
-  padding: 1.25rem 1.5rem;
+  padding: 1rem 0.85rem;
   color: var(--text-secondary);
   font-weight: 500;
   font-size: 0.875rem;
@@ -216,8 +243,9 @@ body {
 }
 
 .transfers-table td {
-  padding: 1.25rem 1.5rem;
+  padding: 1rem 0.85rem;
   border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  vertical-align: top;
 }
 
 .table-row:last-child td {
@@ -273,6 +301,26 @@ body {
 .empty-state {
   color: var(--text-secondary);
   font-style: italic;
+}
+
+.load-more {
+  margin-top: 1rem;
+  padding: 0.75rem 1.25rem;
+  border-radius: 8px;
+  border: 1px solid var(--border-light);
+  background: var(--accent-primary);
+  color: white;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.load-more:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+.load-more:disabled {
+  opacity: 0.7;
+  cursor: not-allowed;
 }
 
 /* Animations */
