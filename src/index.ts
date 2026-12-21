@@ -11,6 +11,7 @@ import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
+import { logTelegramAlertStartup } from "./linq/telegramAlert";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks } from "./network";
 import { ExpoClient } from "./push/expoClient";
@@ -38,6 +39,7 @@ async function main() {
   validateEnv();
 
   const bootId = randomUUID();
+  logTelegramAlertStartup();
 
   // ── What the database actually has ──────────────────────────────────────────
   // Record the migration-history finding first. Diagnostic only: this database
