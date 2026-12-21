@@ -125,13 +125,21 @@ export function mountRoutes(app: Application): void {
   app.use("/graphql", createGraphQLMiddleware());
 
   // ─── Assets routes ───────────────────────────────────────────────────────
-  app.use("/assets", cacheMiddleware({ ttlMs: POPULAR_CACHE_TTL_MS }), createPopularAssetsRouter());
+  app.use(
+    "/assets",
+    cacheMiddleware({ ttlMs: POPULAR_CACHE_TTL_MS, route: "/assets" }),
+    createPopularAssetsRouter(),
+  );
 
   // ─── Export routes ───────────────────────────────────────────────────────
   app.use("/", createExportsRouter());
 
   // ─── Fuzzy search across accounts, assets, and contracts ──────────────────
-  app.use("/search", cacheMiddleware({ ttlMs: SEARCH_CACHE_TTL_MS }), createSearchRouter());
+  app.use(
+    "/search",
+    cacheMiddleware({ ttlMs: SEARCH_CACHE_TTL_MS, route: "/search" }),
+    createSearchRouter(),
+  );
 
   // ─── Stealth Announcements (#1320) ─────────────────────────────────────────
   const announcementsRouter = createAnnouncementsRouter();
