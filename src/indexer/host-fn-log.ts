@@ -122,9 +122,27 @@ export function parseHostFnEvent(raw: RawEvent): HostFnRecord | null {
 
 // ─── DB helpers ───────────────────────────────────────────────────────────────
 
+function hostFnLogRow(r: HostFnRecord, net: Network) {
+  return {
+    // Stamped explicitly: the column defaults to 'testnet', so omitting it
+    // compiles and files mainnet events under testnet.
+    network:       net,
+    contractId:    r.contractId,
+    functionName:  r.functionName,
+    args:          r.args as Prisma.InputJsonValue,
+    result:        r.result != null ? (r.result as Prisma.InputJsonValue) : Prisma.JsonNull,
+    gasUsed:       r.gasUsed,
+    ledger:        r.ledger,
+    ledgerClosedAt: r.ledgerClosedAt,
+    txHash:        r.txHash,
+    eventId:       r.eventId,
+  };
+}
+
 /**
  * Idempotently persist a batch of host-fn log records.
- * Conflicts on `eventId` are silently ignored — safe to replay ledger ranges.
+ * Conflicts on `(network, eventId)` are silently ignored — safe to replay
+ * ledger ranges. Returns how many rows were newly stored.
  */
 export async function upsertHostFnLogs(
   records: HostFnRecord[],
@@ -132,27 +150,55 @@ export async function upsertHostFnLogs(
 ): Promise<number> {
   if (records.length === 0) return 0;
 
-  // Stamped explicitly: the column defaults to 'testnet', so omitting it
-  // compiles and files mainnet events under testnet.
   const net = resolveNetwork(network);
 
   const result = await prisma.hostFnLog.createMany({
-    data: records.map(r => ({
-      network:       net,
-      contractId:    r.contractId,
-      functionName:  r.functionName,
-      args:          r.args as Prisma.InputJsonValue,
-      result:        r.result != null ? (r.result as Prisma.InputJsonValue) : Prisma.JsonNull,
-      gasUsed:       r.gasUsed,
-      ledger:        r.ledger,
-      ledgerClosedAt: r.ledgerClosedAt,
-      txHash:        r.txHash,
-      eventId:       r.eventId,
-    })),
+    data: records.map(r => hostFnLogRow(r, net)),
     skipDuplicates: true,
   });
 
   return result.count;
+}
+
+/**
+ * Idempotently persist a batch of host-fn log records and return only the
+ * records that were newly stored (#367).
+ *
+ * Same pattern as `upsertTransfersReturning` in src/db.ts: one
+ * `INSERT ... ON CONFLICT DO NOTHING RETURNING "eventId"` statement via
+ * Prisma's `createManyAndReturn` (supported with `skipDuplicates` by the
+ * locked Prisma 5.22.0), so the live `hostfnlog:new` emitter in
+ * `processEventBatch` fires once per stored row and never for a duplicate
+ * replayed from an overlapping ledger range — without a pre-check SELECT
+ * (extra round-trip, TOCTOU race) or hand-written raw SQL duplicating the
+ * column list.
+ */
+export async function upsertHostFnLogsReturning(
+  records: HostFnRecord[],
+  network?: Network,
+): Promise<HostFnRecord[]> {
+  if (records.length === 0) return [];
+
+  const net = resolveNetwork(network);
+
+  const inserted = await prisma.hostFnLog.createManyAndReturn({
+    data: records.map(r => hostFnLogRow(r, net)),
+    skipDuplicates: true,
+    select: { eventId: true },
+  });
+
+  if (inserted.length === 0) return [];
+
+  // Consume each returned eventId once so duplicate eventIds within the same
+  // batch are only forwarded once, matching Postgres ON CONFLICT DO NOTHING.
+  const insertedIds = new Set(inserted.map((row) => row.eventId));
+  const insertedRecords: HostFnRecord[] = [];
+  for (const record of records) {
+    if (insertedIds.delete(record.eventId)) {
+      insertedRecords.push(record);
+    }
+  }
+  return insertedRecords;
 }
 
 export type HostFnQueryParams = {

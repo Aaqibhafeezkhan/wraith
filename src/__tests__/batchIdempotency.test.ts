@@ -13,12 +13,17 @@
  * `INSERT ... ON CONFLICT DO NOTHING RETURNING "eventId"`), the real
  * `processEventBatch`, the real `pollParallel` dispatcher, and the real
  * `transferEmitter`.
+ *
+ * It also covers the host-fn log path, which had the same shape: every event
+ * in the batch is stored as a `HostFnLog` row, and `hostfnlog:new` used to
+ * fire for every record in the batch — duplicates included, and even when
+ * the store itself failed. Only newly stored rows may emit.
  */
 
 import { StrKey, Address, nativeToScVal } from "@stellar/stellar-sdk";
 import type { RawEvent } from "../rpc";
 import type { Network } from "../network";
-import type { TransferEvent } from "../events";
+import type { HostFnLogEvent, TransferEvent } from "../events";
 
 type SummaryEntry = {
   network: Network;
@@ -34,8 +39,11 @@ type CreateManyAndReturnArgs = {
 };
 
 const mockTransfersTable = new Map<string, Record<string, unknown>>();
+const mockHostFnTable = new Map<string, Record<string, unknown>>();
 const mockAccountSummaries = new Map<string, SummaryEntry>();
 const mockCreateManyAndReturnCalls: CreateManyAndReturnArgs[] = [];
+const mockHostFnCreateManyAndReturnCalls: CreateManyAndReturnArgs[] = [];
+let mockHostFnStoreFails = false;
 
 const mockCreateManyAndReturn = jest.fn(async (args: CreateManyAndReturnArgs) => {
   mockCreateManyAndReturnCalls.push(args);
@@ -47,6 +55,22 @@ const mockCreateManyAndReturn = jest.fn(async (args: CreateManyAndReturnArgs) =>
       throw new Error(`Unique constraint failed on (network, eventId): ${key}`);
     }
     mockTransfersTable.set(key, { ...row });
+    inserted.push({ eventId: row.eventId });
+  }
+  return inserted;
+});
+
+const mockHostFnCreateManyAndReturn = jest.fn(async (args: CreateManyAndReturnArgs) => {
+  mockHostFnCreateManyAndReturnCalls.push(args);
+  if (mockHostFnStoreFails) throw new Error("host-fn store unavailable");
+  const inserted: Array<{ eventId: string }> = [];
+  for (const row of args.data) {
+    const key = `${row.network}:${row.eventId}`;
+    if (mockHostFnTable.has(key)) {
+      if (args.skipDuplicates) continue;
+      throw new Error(`Unique constraint failed on (network, eventId): ${key}`);
+    }
+    mockHostFnTable.set(key, { ...row });
     inserted.push({ eventId: row.eventId });
   }
   return inserted;
@@ -109,6 +133,10 @@ jest.mock("@prisma/client", () => ({
     nftTransfer: {
       createMany: jest.fn(async () => ({ count: 0 })),
     },
+    hostFnLog: {
+      createManyAndReturn: mockHostFnCreateManyAndReturn,
+      createMany: jest.fn(async () => ({ count: 0 })),
+    },
     nftMetadata: {
       findUnique: jest.fn(async () => null),
       upsert: jest.fn(async () => undefined),
@@ -128,6 +156,7 @@ jest.mock("@prisma/client", () => ({
     sql: jest.fn((strings: TemplateStringsArray, ...values: unknown[]) => ({ strings, values })),
     join: jest.fn((arr: unknown[]) => arr),
     empty: "",
+    JsonNull: {},
   },
 }));
 
@@ -139,10 +168,8 @@ jest.mock("../tokenCache", () => ({
   getTokenMetadata: jest.fn(async () => undefined),
 }));
 
-jest.mock("../indexer/host-fn-log", () => ({
-  ...jest.requireActual("../indexer/host-fn-log"),
-  upsertHostFnLogs: jest.fn(async () => 0),
-}));
+// No host-fn-log mock: the real parser and the real
+// upsertHostFnLogsReturning run against the Prisma mock above.
 
 jest.mock("../indexer/lp-shares", () => ({
   ...jest.requireActual("../indexer/lp-shares"),
@@ -152,7 +179,7 @@ jest.mock("../indexer/lp-shares", () => ({
 import { processEventBatch } from "../indexer/batch";
 import { partitionByContract, pollParallel } from "../indexer/parallel";
 import { upsertTransfersReturning, type TransferRecord } from "../db";
-import { transferEmitter } from "../events";
+import { hostFnLogEmitter, transferEmitter } from "../events";
 
 const contract = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
 const account = (n: number) => StrKey.encodeEd25519PublicKey(Buffer.alloc(32, n));
@@ -200,19 +227,30 @@ describe("processEventBatch replay idempotency (#367)", () => {
   const onTransfer = (ev: TransferEvent) => {
     emitted.push(ev);
   };
+  const emittedHostFn: HostFnLogEvent[] = [];
+  const onHostFn = (ev: HostFnLogEvent) => {
+    emittedHostFn.push(ev);
+  };
 
   beforeEach(() => {
     mockTransfersTable.clear();
+    mockHostFnTable.clear();
     mockAccountSummaries.clear();
     mockCreateManyAndReturnCalls.length = 0;
+    mockHostFnCreateManyAndReturnCalls.length = 0;
+    mockHostFnStoreFails = false;
     mockCreateManyAndReturn.mockClear();
+    mockHostFnCreateManyAndReturn.mockClear();
     mockExecuteRaw.mockClear();
     emitted.length = 0;
+    emittedHostFn.length = 0;
     transferEmitter.on("transfer:new", onTransfer);
+    hostFnLogEmitter.on("hostfnlog:new", onHostFn);
   });
 
   afterEach(() => {
     transferEmitter.off("transfer:new", onTransfer);
+    hostFnLogEmitter.off("hostfnlog:new", onHostFn);
   });
 
   it("replaying an identical batch leaves AccountSummary unchanged and emits no duplicate events", async () => {
@@ -225,6 +263,7 @@ describe("processEventBatch replay idempotency (#367)", () => {
     const first = await processEventBatch(batch, ctx);
     expect(first.fungibleInserted).toBe(2);
     expect(emitted.map((e) => e.eventId)).toEqual(["0000100-00001", "0000101-00001"]);
+    expect(emittedHostFn.map((e) => e.eventId)).toEqual(["0000100-00001", "0000101-00001"]);
 
     const aliceBefore = { ...mockAccountSummaries.get(`testnet:${ALICE}:${CONTRACT_A}`)! };
     const bobBefore = { ...mockAccountSummaries.get(`testnet:${BOB}:${CONTRACT_A}`)! };
@@ -234,6 +273,7 @@ describe("processEventBatch replay idempotency (#367)", () => {
     expect(carolBefore).toEqual({ network: "testnet", sent: 0n, received: 40n, txCount: 1 });
 
     emitted.length = 0;
+    emittedHostFn.length = 0;
     mockExecuteRaw.mockClear();
 
     // Replay the exact same batch: zero new rows, zero summary writes, zero events.
@@ -241,6 +281,11 @@ describe("processEventBatch replay idempotency (#367)", () => {
     expect(second.fungibleInserted).toBe(0);
     expect(mockExecuteRaw).not.toHaveBeenCalled();
     expect(emitted).toHaveLength(0);
+    expect(emittedHostFn).toHaveLength(0);
+    // One host-fn insert statement per batch, reporting which rows were new.
+    expect(mockHostFnCreateManyAndReturnCalls).toHaveLength(2);
+    expect(mockHostFnCreateManyAndReturnCalls[1].skipDuplicates).toBe(true);
+    expect(mockHostFnCreateManyAndReturnCalls[1].select).toEqual({ eventId: true });
     expect(mockAccountSummaries.get(`testnet:${ALICE}:${CONTRACT_A}`)).toEqual(aliceBefore);
     expect(mockAccountSummaries.get(`testnet:${BOB}:${CONTRACT_A}`)).toEqual(bobBefore);
     expect(mockAccountSummaries.get(`testnet:${CAROL}:${CONTRACT_A}`)).toEqual(carolBefore);
@@ -259,8 +304,10 @@ describe("processEventBatch replay idempotency (#367)", () => {
     const pass1 = await processEventBatch([eventA], ctx);
     expect(pass1.fungibleInserted).toBe(1);
     expect(emitted.map((e) => e.eventId)).toEqual([eventA.id]);
+    expect(emittedHostFn.map((e) => e.eventId)).toEqual([eventA.id]);
 
     emitted.length = 0;
+    emittedHostFn.length = 0;
 
     // Pass 2: replay eventA alongside a new eventB in the same batch.
     const pass2 = await processEventBatch([eventA, eventB], ctx);
@@ -285,6 +332,9 @@ describe("processEventBatch replay idempotency (#367)", () => {
     expect(emitted[0].eventId).toBe(eventB.id);
     expect(emitted[0].amount).toBe("250");
     expect(emitted[0].network).toBe("testnet");
+    // Same for hostfnlog:new subscribers.
+    expect(emittedHostFn.map((e) => e.eventId)).toEqual([eventB.id]);
+    expect(emittedHostFn[0].network).toBe("testnet");
   });
 
   it("uses a single createManyAndReturn query with skipDuplicates, deduplicates within-batch duplicates, and isolates networks", async () => {
@@ -306,8 +356,10 @@ describe("processEventBatch replay idempotency (#367)", () => {
     });
     expect(emitted).toHaveLength(1);
     expect(emitted[0].network).toBe("testnet");
+    expect(emittedHostFn.map((e) => e.eventId)).toEqual([duplicateInBatch.id]);
 
     emitted.length = 0;
+    emittedHostFn.length = 0;
 
     // The same eventId on mainnet is distinct under `(network, eventId)` and must insert cleanly.
     const resMainnet = await processEventBatch([duplicateInBatch], mainnetCtx);
@@ -320,6 +372,8 @@ describe("processEventBatch replay idempotency (#367)", () => {
     });
     expect(emitted).toHaveLength(1);
     expect(emitted[0].network).toBe("mainnet");
+    expect(emittedHostFn.map((e) => e.eventId)).toEqual([duplicateInBatch.id]);
+    expect(emittedHostFn[0].network).toBe("mainnet");
   });
 
   it("keeps the sharded pollParallel path idempotent across overlapping replays", async () => {
@@ -347,13 +401,16 @@ describe("processEventBatch replay idempotency (#367)", () => {
     expect(fetchCalls).toBe(2);
     expect(firstRun.totalInserted).toBe(2);
     expect(emitted.map((e) => e.eventId).sort()).toEqual([evA1.id, evB1.id].sort());
+    expect(emittedHostFn.map((e) => e.eventId).sort()).toEqual([evA1.id, evB1.id].sort());
 
     emitted.length = 0;
+    emittedHostFn.length = 0;
 
     // Pass 2: replay evA1 and evB1 together with one new event evA2.
     const secondRun = await runWindow([evA1, evB1, evA2]);
     expect(secondRun.totalInserted).toBe(1);
     expect(emitted.map((e) => e.eventId)).toEqual([evA2.id]);
+    expect(emittedHostFn.map((e) => e.eventId)).toEqual([evA2.id]);
     expect(mockAccountSummaries.get(`testnet:${ALICE}:${CONTRACT_A}`)).toEqual({
       network: "testnet",
       sent: 200n,
@@ -366,6 +423,39 @@ describe("processEventBatch replay idempotency (#367)", () => {
       received: 0n,
       txCount: 1,
     });
+  });
+
+  it("emits no hostfnlog:new when the host-fn store fails, then emits once on retry", async () => {
+    const event = makeTransferEvent("0000500-00001", CONTRACT_A, ALICE, BOB, 10n, 500);
+    const ctx = { network: "testnet" as const, knownLpPools: new Set<string>() };
+    const consoleError = jest.spyOn(console, "error").mockImplementation(() => undefined);
+
+    try {
+      // The transfer itself stores and emits; the host-fn row does not, so
+      // hostfnlog:new must not fire for a row that was never persisted.
+      mockHostFnStoreFails = true;
+      await processEventBatch([event], ctx);
+      expect(emitted.map((e) => e.eventId)).toEqual([event.id]);
+      expect(emittedHostFn).toHaveLength(0);
+      expect(mockHostFnTable.size).toBe(0);
+
+      // Retry the same batch once the store recovers: the transfer is now a
+      // duplicate (no transfer:new, no summary change) but the host-fn row is
+      // new, so it stores and emits exactly once.
+      mockHostFnStoreFails = false;
+      emitted.length = 0;
+      await processEventBatch([event], ctx);
+      expect(emitted).toHaveLength(0);
+      expect(emittedHostFn.map((e) => e.eventId)).toEqual([event.id]);
+
+      // A further replay emits nothing on either channel.
+      emittedHostFn.length = 0;
+      await processEventBatch([event], ctx);
+      expect(emitted).toHaveLength(0);
+      expect(emittedHostFn).toHaveLength(0);
+    } finally {
+      consoleError.mockRestore();
+    }
   });
 
   it("upsertTransfersReturning returns [] without querying Prisma on empty input", async () => {

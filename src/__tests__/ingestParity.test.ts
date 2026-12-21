@@ -100,6 +100,15 @@ jest.mock("../indexer/host-fn-log", () => ({
   upsertHostFnLogs: jest.fn(async (rows: Row[]) => {
     for (const r of rows) mockStore.hostFn.set(String(r.eventId), { ...r, args: JSON.stringify(r.args), result: JSON.stringify(r.result), gasUsed: null });
   }),
+  upsertHostFnLogsReturning: jest.fn(async (rows: Row[]) => {
+    const inserted: Row[] = [];
+    for (const r of rows) {
+      if (mockStore.hostFn.has(String(r.eventId))) continue;
+      mockStore.hostFn.set(String(r.eventId), { ...r, args: JSON.stringify(r.args), result: JSON.stringify(r.result), gasUsed: null });
+      inserted.push(r);
+    }
+    return inserted;
+  }),
 }));
 
 jest.mock("../indexer/lp-shares", () => ({

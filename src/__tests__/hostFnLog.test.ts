@@ -9,6 +9,10 @@ jest.mock("../db", () => ({
   prisma: {
     hostFnLog: {
       createMany: jest.fn(async ({ data }: { data: unknown[] }) => ({ count: data.length })),
+      createManyAndReturn: jest.fn(
+        async ({ data }: { data: Array<{ eventId: string }> }) =>
+          data.map((r) => ({ eventId: r.eventId })),
+      ),
     },
   },
 }));
@@ -16,7 +20,12 @@ jest.mock("../db", () => ({
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { parseHostFnEvent, toJsonSafe, upsertHostFnLogs } from "../indexer/host-fn-log";
+import {
+  parseHostFnEvent,
+  toJsonSafe,
+  upsertHostFnLogs,
+  upsertHostFnLogsReturning,
+} from "../indexer/host-fn-log";
 import type { RawEvent } from "../rpc";
 
 const { xdr, nativeToScVal, StrKey } = StellarSdk;
@@ -38,6 +47,7 @@ function makeEvent(topic: StellarSdk.xdr.ScVal[], value: StellarSdk.xdr.ScVal, i
 }
 
 const mockCreateMany = prisma.hostFnLog.createMany as jest.Mock;
+const mockCreateManyAndReturn = prisma.hostFnLog.createManyAndReturn as jest.Mock;
 
 beforeEach(() => {
   jest.clearAllMocks();
@@ -212,5 +222,43 @@ describe("upsertHostFnLogs (#442)", () => {
     expect(arg.data.map((r: any) => r.network)).toEqual(["mainnet", "mainnet"]);
     expect(arg.data[0].result).toBe("10");
     expect(arg.data[1].result).toBe(Prisma.JsonNull);
+  });
+});
+
+describe("upsertHostFnLogsReturning (#367)", () => {
+  const rec = (id: string) =>
+    parseHostFnEvent(
+      makeEvent([nativeToScVal("swap", { type: "symbol" })], nativeToScVal(10n, { type: "u64" }), id),
+    )!;
+
+  it("makes no database query when given an empty record list", async () => {
+    const inserted = await upsertHostFnLogsReturning([], "mainnet");
+    expect(inserted).toEqual([]);
+    expect(mockCreateManyAndReturn).not.toHaveBeenCalled();
+  });
+
+  it("returns only the newly stored records from one createManyAndReturn statement", async () => {
+    const recA = rec("e-1");
+    const recB = rec("e-2");
+    // Postgres reports only e-2 as inserted; e-1 was already stored.
+    mockCreateManyAndReturn.mockResolvedValueOnce([{ eventId: "e-2" }]);
+
+    const inserted = await upsertHostFnLogsReturning([recA, recB], "mainnet");
+
+    expect(inserted).toEqual([recB]);
+    expect(mockCreateManyAndReturn).toHaveBeenCalledTimes(1);
+    const arg = mockCreateManyAndReturn.mock.calls[0][0];
+    expect(arg.skipDuplicates).toBe(true);
+    expect(arg.select).toEqual({ eventId: true });
+    expect(arg.data.map((r: any) => r.network)).toEqual(["mainnet", "mainnet"]);
+  });
+
+  it("forwards a within-batch duplicate eventId only once", async () => {
+    const recA = rec("e-1");
+    mockCreateManyAndReturn.mockResolvedValueOnce([{ eventId: "e-1" }]);
+
+    const inserted = await upsertHostFnLogsReturning([recA, recA], "testnet");
+
+    expect(inserted).toEqual([recA]);
   });
 });
