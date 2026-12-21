@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import "dotenv/config";
-import { runBackfill } from "./ingest/backfill";
+import { MAX_BACKFILL_CONCURRENCY, runBackfill } from "./ingest/backfill";
 import { parseNetwork, type Network } from "./network";
 
 export const USAGE = `Usage:
@@ -12,7 +12,7 @@ Options:
   --network <net>         Target network: testnet | mainnet (default: STELLAR_NETWORK)
   --contracts <id,id>     Comma-separated contract IDs override
   --chunk-size <num>      Ledgers per chunk (default: 64)
-  --concurrency <num>     Parallel chunks (default: 4)
+  --concurrency <num>     Parallel chunks, 1-64 (default: 4)
   --force                 Ignore existing cursor and restart
 
 Environment:
@@ -46,6 +46,67 @@ export function parseArgs(argv: string[]): Record<string, string | number | bool
     }
   }
   return args;
+}
+
+export interface ValidatedBackfillArgs {
+  fromLedger: number;
+  toLedger: number;
+  chunkSize: number | undefined;
+  concurrency: number | undefined;
+}
+
+function describeValue(value: string | number | boolean | undefined): string {
+  if (value === undefined || value === true) return "(missing value)";
+  return JSON.stringify(String(value));
+}
+
+function validateWholeNumberFlag(
+  args: Record<string, string | number | boolean>,
+  flag: string,
+  options: { required: boolean; max?: number },
+): number | undefined {
+  const value = args[flag];
+  if (value === undefined && !options.required) return undefined;
+  if (
+    typeof value !== "number" ||
+    !Number.isSafeInteger(value) ||
+    value < 1 ||
+    (options.max !== undefined && value > options.max)
+  ) {
+    const range =
+      options.max === undefined
+        ? "a whole number of at least 1"
+        : `a whole number between 1 and ${options.max}`;
+    throw new Error(`--${flag} must be ${range} (got ${describeValue(value)}).`);
+  }
+  return value;
+}
+
+/**
+ * Validate the numeric backfill flags before anything runs. `parseArgs` only
+ * converts values that look numeric, so a bad value can still arrive here as
+ * a string ("abc"), `true` (flag with no value), a fraction, a negative, or
+ * a number too large to be a ledger (1e99). Each failure names the flag and
+ * the offending value.
+ */
+export function validateBackfillArgs(
+  args: Record<string, string | number | boolean>,
+): ValidatedBackfillArgs {
+  const fromLedger = validateWholeNumberFlag(args, "from", { required: true }) as number;
+  const toLedger = validateWholeNumberFlag(args, "to", { required: true }) as number;
+  const chunkSize = validateWholeNumberFlag(args, "chunk-size", { required: false });
+  const concurrency = validateWholeNumberFlag(args, "concurrency", {
+    required: false,
+    max: MAX_BACKFILL_CONCURRENCY,
+  });
+
+  if (fromLedger >= toLedger) {
+    throw new Error(
+      `--from must be less than --to (got --from ${fromLedger}, --to ${toLedger}).`,
+    );
+  }
+
+  return { fromLedger, toLedger, chunkSize, concurrency };
 }
 
 export function resolveCliBackfillFlags(
@@ -85,11 +146,6 @@ async function cmdBackfill(
   contracts: string[] | undefined,
   signal: AbortSignal,
 ): Promise<void> {
-  if (fromLedger >= toLedger) {
-    console.error("ERROR: --from must be less than --to.\n");
-    process.exit(1);
-  }
-
   await runBackfill({
     fromLedger,
     toLedger,
@@ -112,18 +168,12 @@ async function main(): Promise<void> {
       process.on("SIGTERM", () => { console.log("\n[cli] SIGTERM received — draining…"); stop.abort(); });
 
       const args = parseArgs(rest);
-      const fromLedger = args.from as number | undefined;
-      const toLedger = args.to as number | undefined;
 
-      if (fromLedger === undefined || toLedger === undefined) {
-        console.error("ERROR: --from and --to are required.\n");
-        console.error(USAGE);
-        process.exit(1);
-      }
-
+      let validated: ValidatedBackfillArgs;
       let network: Network | undefined;
       let contracts: string[] | undefined;
       try {
+        validated = validateBackfillArgs(args);
         ({ network, contracts } = resolveCliBackfillFlags(args));
       } catch (err) {
         console.error(`ERROR: ${(err as Error).message}\n`);
@@ -132,10 +182,10 @@ async function main(): Promise<void> {
       }
 
       await cmdBackfill(
-        fromLedger,
-        toLedger,
-        (args["chunk-size"] as number) || undefined,
-        (args.concurrency as number) || undefined,
+        validated.fromLedger,
+        validated.toLedger,
+        validated.chunkSize,
+        validated.concurrency,
         args.force === true,
         network,
         contracts,

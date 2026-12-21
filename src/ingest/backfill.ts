@@ -16,6 +16,29 @@ import { processEventBatch, batchTotal, type BatchContext } from "../indexer/bat
 
 const DEFAULT_CHUNK_SIZE = 64;
 const DEFAULT_CONCURRENCY = 4;
+/** Upper bound for parallel backfill chunks, shared with the CLI validation. */
+export const MAX_BACKFILL_CONCURRENCY = 64;
+
+function assertValidChunkSize(chunkSize: number): void {
+  if (!Number.isSafeInteger(chunkSize) || chunkSize < 1) {
+    throw new RangeError(
+      `chunkSize must be a whole number of at least 1 (got ${String(chunkSize)}).`,
+    );
+  }
+}
+
+function assertValidConcurrency(concurrency: number): void {
+  if (
+    !Number.isSafeInteger(concurrency) ||
+    concurrency < 1 ||
+    concurrency > MAX_BACKFILL_CONCURRENCY
+  ) {
+    throw new RangeError(
+      `concurrency must be a whole number between 1 and ${MAX_BACKFILL_CONCURRENCY} ` +
+        `(got ${String(concurrency)}).`,
+    );
+  }
+}
 const BATCH_SIZE = parseInt(process.env.EVENTS_BATCH_SIZE ?? "10000", 10);
 
 export interface BackfillOptions {
@@ -42,6 +65,7 @@ export interface Chunk {
 }
 
 export function chunkRange(from: number, to: number, chunkSize: number): Chunk[] {
+  assertValidChunkSize(chunkSize);
   if (from >= to) return [];
   const chunks: Chunk[] = [];
   for (let i = from; i < to; i += chunkSize) {
@@ -140,6 +164,9 @@ export async function runBackfill(options: BackfillOptions): Promise<void> {
     force,
     notifyLive = false,
   } = options;
+
+  assertValidChunkSize(chunkSize);
+  assertValidConcurrency(concurrency);
 
   if (options.network !== undefined && !isNetwork(options.network)) {
     throw new Error(
