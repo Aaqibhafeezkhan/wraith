@@ -11,7 +11,7 @@ import { processEventBatch, batchTotal } from "./indexer/batch";
 import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
-import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import { ledgersIndexedTotal, lastIndexedLedger, recordActiveSource, type IndexerActiveSource } from "./metrics";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -247,6 +247,7 @@ export function createLoopState(network: Network): LoopState {
         input: string,
         init?: { headers?: Record<string, string> }
       ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>,
+      onActiveSourceChange: (source) => recordActiveSource(network, source as IndexerActiveSource),
     }),
     startedAt: Date.now(),
     totalIndexed: 0,

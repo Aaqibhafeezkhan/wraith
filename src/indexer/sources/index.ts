@@ -3,12 +3,15 @@ import { createHorizonSource, type FetchLike, type HorizonSourceConfig } from ".
 import { createRpcSource, type EventSource } from "./rpc";
 import type { Network } from "../../network";
 
+export const SOURCE_FAILURES_BEFORE_FALLBACK = 3;
+export const SOURCE_FALLBACK_COOLDOWN_MS = 60_000;
+
 export type SourceSwitcherConfig = {
   horizonUrl?: string;
   horizonEventsPath?: string;
   fetchImpl: FetchLike;
-  /** Which chain this switcher reads. Defaults to the configured network. */
   network?: Network;
+  onActiveSourceChange?: (source: string) => void;
 };
 
 export interface SourceSwitcher {
@@ -41,43 +44,73 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
     throw new Error("[indexer] No event sources configured.");
   }
 
-  let preferred = sources[0];
+  const primary = sources[0];
+  let active = primary;
+  let consecutiveFailures = 0;
+  let fallbackSince: number | null = null;
+  let lastReportedName = "";
 
-  const pickHealthySource = async (): Promise<EventSource> => {
-    if (await preferred.isHealthy()) return preferred;
+  const report = (name: string): void => {
+    if (name === lastReportedName) return;
+    lastReportedName = name;
+    config.onActiveSourceChange?.(name);
+  };
 
-    for (const source of sources) {
-      if (await source.isHealthy()) {
-        preferred = source;
-        return source;
+  function pickSource(): EventSource {
+    const now = Date.now();
+    if (active !== primary && fallbackSince !== null && now - fallbackSince >= SOURCE_FALLBACK_COOLDOWN_MS) {
+      active = primary;
+      consecutiveFailures = 0;
+      fallbackSince = null;
+    }
+    return active;
+  }
+
+  function onSuccess(source: EventSource): void {
+    consecutiveFailures = 0;
+    report(source.name);
+  }
+
+  function onFailure(source: EventSource): void {
+    consecutiveFailures++;
+    if (consecutiveFailures >= SOURCE_FAILURES_BEFORE_FALLBACK) {
+      const next = sources.find((s) => s.name !== source.name);
+      if (next) {
+        active = next;
+        consecutiveFailures = 0;
+        fallbackSince = Date.now();
+        report(next.name);
       }
     }
+  }
 
-    throw new Error("[indexer] No healthy indexing source available.");
-  };
+  report(primary.name);
 
   return {
     async getLatestLedger() {
-      return (await pickHealthySource()).getLatestLedger();
+      const source = pickSource();
+      try {
+        const ledger = await source.getLatestLedger();
+        onSuccess(source);
+        return ledger;
+      } catch (error) {
+        onFailure(source);
+        throw error;
+      }
     },
     async fetchEvents(startLedger, endLedger, contractIds, limit) {
-      const source = await pickHealthySource();
+      const source = pickSource();
       try {
-        return await source.fetchEvents(startLedger, endLedger, contractIds, limit);
+        const result = await source.fetchEvents(startLedger, endLedger, contractIds, limit);
+        onSuccess(source);
+        return result;
       } catch (error) {
-        for (const fallback of sources) {
-          if (fallback.name === source.name) continue;
-          if (!(await fallback.isHealthy())) continue;
-
-          preferred = fallback;
-          return fallback.fetchEvents(startLedger, endLedger, contractIds, limit);
-        }
-
+        onFailure(source);
         throw error;
       }
     },
     async getActiveSourceName() {
-      return (await pickHealthySource()).name;
+      return active.name;
     },
   };
 }

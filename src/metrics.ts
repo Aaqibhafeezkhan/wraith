@@ -510,6 +510,21 @@ export const lastIndexedLedger = new Gauge({
   registers: [registry],
 });
 
+/** The only values the `source` label of `indexer_active_source` may take. */
+export type IndexerActiveSource = "rpc" | "horizon";
+
+export const indexerActiveSource = new Gauge({
+  name: "indexer_active_source",
+  help: "The event source the indexer is currently reading from, per network; 1 = active, 0 = inactive",
+  labelNames: ["network", "source"] as const,
+  registers: [registry],
+});
+
+export function recordActiveSource(network: Network, source: IndexerActiveSource): void {
+  indexerActiveSource.set({ network, source: "rpc" }, source === "rpc" ? 1 : 0);
+  indexerActiveSource.set({ network, source: "horizon" }, source === "horizon" ? 1 : 0);
+}
+
 /**
  * Wall-clock duration of instrumented database operations.
  *
