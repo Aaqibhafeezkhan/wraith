@@ -1,0 +1,70 @@
+name: Schema guard
+
+# Does to a scratch database what a deploy does to the real one (#389): push
+# the base branch's schema, seed every table, then push the pull request's
+# schema with the same command the service runs at startup. A change Prisma
+# reads as data loss is refused there and the service exits; here it fails
+# the job instead, with Prisma's warnings in the job summary.
+#
+# Only when the schema file changes, and with no secrets: this job runs pull
+# request code (npm ci, the seed/push scripts), so it gets a read-only token
+# and a throwaway Postgres whose credentials are written below, not stored
+# anywhere.
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "prisma/schema.prisma"
+
+permissions:
+  contents: read
+
+jobs:
+  schema-guard:
+    name: Schema applies over seeded base schema
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: wraith_ci
+          POSTGRES_PASSWORD: wraith_ci
+          POSTGRES_DB: wraith_ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U wraith_ci -d wraith_ci"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # Scratch service container above. Not a secret, and nothing else in
+      # this job may read one.
+      DATABASE_URL: postgresql://wraith_ci:wraith_ci@localhost:5432/wraith_ci
+      DIRECT_DATABASE_URL: postgresql://wraith_ci:wraith_ci@localhost:5432/wraith_ci
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The base branch's schema is read out of history below.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+      - name: Extract the base branch schema
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          git fetch --no-tags origin "$BASE_REF"
+          git show "origin/$BASE_REF:prisma/schema.prisma" > "$RUNNER_TEMP/base-schema.prisma"
+      - run: npm ci
+      # The seed script uses the Prisma client for raw catalog queries only;
+      # what it seeds is read from the database, not from this client.
+      - run: npx prisma generate
+      - name: Push the base branch schema
+        run: npx prisma db push --schema "$RUNNER_TEMP/base-schema.prisma" --skip-generate
+      - name: Seed every table with made-up rows
+        run: npx ts-node scripts/schema-guard-seed.ts
+      - name: Push the pull request schema, as a deploy would
+        run: npx ts-node scripts/schema-guard-push.ts
