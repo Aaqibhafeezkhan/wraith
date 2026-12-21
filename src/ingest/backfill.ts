@@ -16,6 +16,9 @@ import { processEventBatch, batchTotal, type BatchContext } from "../indexer/bat
 
 const DEFAULT_CHUNK_SIZE = 64;
 const DEFAULT_CONCURRENCY = 4;
+/** Total attempts per chunk (initial try + retries) before the run stops. */
+const DEFAULT_MAX_CHUNK_ATTEMPTS = 3;
+const DEFAULT_RETRY_DELAY_MS = 1000;
 const BATCH_SIZE = parseInt(process.env.EVENTS_BATCH_SIZE ?? "10000", 10);
 
 export interface BackfillOptions {
@@ -34,6 +37,10 @@ export interface BackfillOptions {
    * Defaults to `false` so historical catch-up never replays old transfers as new.
    */
   notifyLive?: boolean;
+  /** Total attempts per chunk before giving up (default 3). */
+  maxChunkAttempts?: number;
+  /** Pause between chunk attempts in ms, doubling each retry (default 1000). */
+  retryDelayMs?: number;
 }
 
 export interface Chunk {
@@ -104,7 +111,9 @@ async function processChunk(
   ctx: BatchContext,
   signal?: AbortSignal,
 ): Promise<number> {
-  if (signal?.aborted) return 0;
+  if (signal?.aborted) {
+    throw new Error(`[backfill] Chunk ${chunk.start}-${chunk.end} aborted before processing`);
+  }
 
   const { events } = await source.fetchEvents(
     chunk.start,
@@ -120,12 +129,64 @@ async function processChunk(
   );
   if (relevant.length === 0) return 0;
 
-  try {
-    const result = await processEventBatch(relevant, ctx);
-    return batchTotal(result);
-  } catch (err) {
-    console.error(`[backfill] Chunk ${chunk.start}-${chunk.end} failed:`, err);
-    return 0;
+  // A failed insert is a chunk failure: let it throw so the caller can
+  // retry the chunk instead of reporting it as zero rows. (Parsing one bad
+  // event is already handled inside parseEvents.)
+  const result = await processEventBatch(relevant, ctx);
+  return batchTotal(result);
+}
+
+interface ChunkOutcome {
+  rows: number;
+  /** Retries needed before success (0 = first try). */
+  retries: number;
+}
+
+function sleep(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, ms);
+    signal?.addEventListener(
+      "abort",
+      () => {
+        clearTimeout(timer);
+        resolve();
+      },
+      { once: true },
+    );
+  });
+}
+
+/**
+ * Process one chunk, retrying failures a small fixed number of times with a
+ * pause. Throws after the last attempt; the raw error is not logged because
+ * it may carry an RPC URL or database detail.
+ */
+async function processChunkWithRetry(
+  chunk: Chunk,
+  contracts: string[],
+  source: SourceSwitcher,
+  ctx: BatchContext,
+  signal: AbortSignal | undefined,
+  maxAttempts: number,
+  retryDelayMs: number,
+  net: Network,
+): Promise<ChunkOutcome> {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      const rows = await processChunk(chunk, contracts, source, ctx, signal);
+      return { rows, retries: attempt - 1 };
+    } catch {
+      if (signal?.aborted || attempt >= maxAttempts) {
+        throw new Error(
+          `[backfill/${net}] Chunk ${chunk.start}-${chunk.end} failed after ${attempt} attempt(s)`,
+        );
+      }
+      console.error(
+        `[backfill/${net}] Chunk ${chunk.start}-${chunk.end} failed (attempt ${attempt}/${maxAttempts}); retrying`,
+      );
+      await sleep(retryDelayMs * 2 ** (attempt - 1), signal);
+    }
   }
 }
 
@@ -139,7 +200,10 @@ export async function runBackfill(options: BackfillOptions): Promise<void> {
     signal,
     force,
     notifyLive = false,
+    maxChunkAttempts = DEFAULT_MAX_CHUNK_ATTEMPTS,
+    retryDelayMs = DEFAULT_RETRY_DELAY_MS,
   } = options;
+  const maxAttempts = Math.max(1, Math.floor(maxChunkAttempts));
 
   if (options.network !== undefined && !isNetwork(options.network)) {
     throw new Error(
@@ -212,41 +276,78 @@ export async function runBackfill(options: BackfillOptions): Promise<void> {
   );
 
   let totalInserted = 0;
+  let chunksRetried = 0;
+  let totalRetries = 0;
+  const resumeFrom = cursor.nextLedger;
 
   for (let i = 0; i < chunks.length; i += concurrency) {
     if (signal?.aborted) {
-      console.log(`[backfill/${net}] Aborting — signal received.`);
+      console.log(`[backfill/${net}] Aborting — signal received. Cursor left at ledger ${cursor.nextLedger}.`);
       return;
     }
 
     const wave = chunks.slice(i, i + concurrency);
-    const results = await Promise.all(
+    const settled = await Promise.allSettled(
       wave.map((c) =>
-        processChunk(c, contracts, source, batchCtx, signal).catch((err) => {
-          console.error(`[backfill] Chunk ${c.start}-${c.end} failed:`, err);
-          return 0;
-        }),
+        processChunkWithRetry(c, contracts, source, batchCtx, signal, maxAttempts, retryDelayMs, net),
       ),
     );
 
-    const waveInserted = results.reduce((s, v) => s + v, 0);
-    totalInserted += waveInserted;
+    for (const result of settled) {
+      if (result.status === "fulfilled") {
+        totalInserted += result.value.rows;
+        if (result.value.retries > 0) chunksRetried += 1;
+        totalRetries += result.value.retries;
+      }
+    }
 
-    const lastChunk = wave[wave.length - 1];
-    cursor.nextLedger = lastChunk.end;
+    const failedIndex = settled.findIndex((r) => r.status === "rejected");
+
+    if (failedIndex === -1) {
+      const lastChunk = wave[wave.length - 1];
+      cursor.nextLedger = lastChunk.end;
+      await setBackfillCursor(cursor, net);
+
+      const pct = (((lastChunk.end - fromLedger) / (toLedger - fromLedger)) * 100).toFixed(1);
+      const waveNum = Math.floor(i / concurrency) + 1;
+      console.log(
+        `[backfill/${net}] Wave ${waveNum} done — ledger ${lastChunk.end} (${pct}%), ${totalInserted} records inserted`,
+      );
+      continue;
+    }
+
+    // Never move the cursor past a chunk that has not succeeded: advance
+    // only over the contiguous successful prefix of this wave, persist the
+    // cursor at the failed chunk so a rerun resumes there, then stop.
+    // (Chunks after the failure that succeeded will be reprocessed on
+    // resume; upserts make that safe.)
+    const failedChunk = wave[failedIndex];
+    cursor.nextLedger = failedChunk.start;
     await setBackfillCursor(cursor, net);
 
-    const pct = (((lastChunk.end - fromLedger) / (toLedger - fromLedger)) * 100).toFixed(1);
-    const waveNum = Math.floor(i / concurrency) + 1;
-    console.log(
-      `[backfill/${net}] Wave ${waveNum} done — ledger ${lastChunk.end} (${pct}%), ${totalInserted} records inserted`,
+    if (signal?.aborted) {
+      console.log(`[backfill/${net}] Aborting — signal received. Cursor left at ledger ${cursor.nextLedger}.`);
+      return;
+    }
+
+    console.error(
+      `[backfill/${net}] Failed — chunk ${failedChunk.start}-${failedChunk.end} did not succeed after ${maxAttempts} attempt(s). ` +
+        `Ledgers covered ${resumeFrom}→${cursor.nextLedger} of ${fromLedger}→${toLedger}, ` +
+        `${totalInserted} rows stored, ${chunksRetried} chunk(s) retried (${totalRetries} retries). ` +
+        `Cursor left at ledger ${cursor.nextLedger}; re-run the same command to resume from the failed chunk.`,
+    );
+    throw new Error(
+      `[backfill/${net}] Chunk ${failedChunk.start}-${failedChunk.end} failed after ${maxAttempts} attempt(s); ` +
+        `cursor left at ledger ${cursor.nextLedger} for resume`,
     );
   }
 
   console.log(
-    `[backfill/${net}] Complete — ${totalInserted} records inserted across ledgers ${fromLedger}→${toLedger}`,
+    `[backfill/${net}] Complete — ledgers covered ${resumeFrom}→${toLedger} (range ${fromLedger}→${toLedger}), ` +
+      `${totalInserted} rows stored, ${chunksRetried} chunk(s) retried (${totalRetries} retries)`,
   );
 
+  // Only reached when every chunk succeeded.
   await clearBackfillCursor(net);
   await prisma.$disconnect();
 }
