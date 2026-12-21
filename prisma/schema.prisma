@@ -109,6 +109,30 @@ model HostFnLog {
   @@schema("wraith")
 }
 
+// ─── Stealth Announcements ───────────────────────────────────────────────────
+// Announcements emitted by stealth-announcer contracts (#1320).
+// Filterable by network, viewTag, and ledger range without revealing receiver keys.
+model StealthAnnouncement {
+  id                 Int      @id @default(autoincrement())
+  network            String   @default("testnet")
+  contractId         String
+  ledger             Int
+  ledgerClosedAt     DateTime
+  txHash             String
+  eventId            String
+  version            Int      @default(1)
+  viewTag            Int
+  ephemeralPublicKey String
+  sealedNote         String
+  createdAt          DateTime @default(now())
+
+  @@unique([network, eventId])
+  @@index([network, ledger])
+  @@index([network, viewTag])
+  @@index([network, viewTag, ledger])
+  @@schema("wraith")
+}
+
 // ─── NFT Transfers ────────────────────────────────────────────────────────────
 model NftTransfer {
   id             Int      @id @default(autoincrement())
@@ -178,6 +202,20 @@ model LpShareTransfer {
   @@index([network, ledger])
   @@index([network, txHash])
   @@index([network, poolId, action])
+  @@schema("wraith")
+}
+
+// ─── Known Liquidity Pools ───────────────────────────────────────────────────
+// Durable per-network registry of contracts established as liquidity pools.
+// Kept separate from LpShareTransfer so `pruneOldTransfers` can delete
+// historical LP-share rows older than RETENTION_DAYS without making the
+// indexer forget a quiet pool across restarts (#443).
+model KnownLpPool {
+  network     String   @default("testnet")
+  poolId      String
+  firstSeenAt DateTime @default(now())
+
+  @@id([network, poolId])
   @@schema("wraith")
 }
 
@@ -716,5 +754,85 @@ model DiscordGithubRequest {
   expiresAt     DateTime
   createdAt     DateTime @default(now())
 
+  @@schema("wraith")
+}
+
+// ─── Push Tokens ─────────────────────────────────────────────────────────────
+// Each row is one deploy's saved Expo push token for one device, scoped to one
+// network (a testnet event should only wake testnet subscribers, and vice
+// versa). `createdAt` is when we first saw the token; `updatedAt` tracks the
+// last time we verified it still accepted pushes.
+model PushToken {
+  // Auto-increment is the Prisma default; we rely on the @@unique for the real
+  // identity constraint, never on id.
+  id        Int      @id @default(autoincrement())
+  // Which chain the subscriber belongs to.
+  network   String   @default("testnet")
+
+  // SHA-256 hex of the raw Expo push token (e.g. ExponentPushToken[...]).
+  // The raw token is never persisted: registration hashes it before the
+  // upsert, and every send/receipt lookup hashes the token it was given. This
+  // keeps the device credential out of the database, its backups and its dumps.
+  token     String
+
+  // Optional label to make the table readable in ops (e.g. a user id, a tenant,
+  // a device nickname). Not validated; it is only used for audit.
+  label     String?
+
+  // Whether the token has been declared dead by a DeviceNotRegistered receipt or
+  // send-time ticket. A dead token is skipped by the sender and eventually
+  // physically deleted by the scheduler once any in-flight receipts have
+  // settled.
+  active    Boolean  @default(true)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([network, token])
+  @@index([network, active])
+  @@index([network, updatedAt])
+  @@schema("wraith")
+}
+
+// ─── Push Tickets ─────────────────────────────────────────────────────────────
+// One row per ticket returned by the Expo push endpoint. Stored so an operator
+// can audit what was sent, when it was accepted, and how each ticket eventually
+// resolved. `receiptId` is null until the receipt is polled; when the receipt
+// says DeviceNotRegistered we mark the owning token inactive here and in
+// PushToken, and the scheduler deletes truly dead rows.
+model PushTicket {
+  id        Int      @id @default(autoincrement())
+  network   String   @default("testnet")
+
+  // The ticket id Expo returned (or null when we never got one, e.g. 400/401
+  // that short-circuited the request).
+  ticketId String?
+
+  // SHA-256 hex of the token we sent to. This is the same value stored in
+  // PushToken.token, so ticket lookups, DeviceNotRegistered deactivation and
+  // DELETE /ops/push/tokens/:tokenhash all match the row that exists. The raw
+  // device token is never stored.
+  tokenHash String
+
+  // Canonical copy of the message row at send time, so a replay or audit does
+  // not depend on any later truncation of the in-memory shape. Stored as JSON
+  // because the payload shape is the one Expo documents and it is self-describing.
+  message   Json
+
+  // What Expo answered at send time.
+  status    String   // "ok" | "error"
+  details   Json?    // { error?: "...", message?: "..." }
+
+  // When Expo accepted the ticket.
+  createdAt DateTime @default(now())
+
+  // When we fetched the receipt for this ticket, or null while it is outstanding.
+  receiptAt DateTime?
+  // The receipt: { status, details }.
+  receipt   Json?
+
+  @@index([network, ticketId])
+  @@index([network, tokenHash])
+  @@index([network, status, createdAt])
   @@schema("wraith")
 }

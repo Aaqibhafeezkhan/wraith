@@ -68,12 +68,15 @@ import {
   feesResponseSchema,
   opsFailuresQuerySchema,
   opsFailuresResponseSchema,
+  pushTokenRegistrationSchema,
   discordErrorResponseSchema,
   discordInteractionResponseSchema,
   discordLinkCodeParamsSchema,
   discordLinkCodeResponseSchema,
   discordLinkRequestSchema,
   discordLinkResponseSchema,
+  announcementsQuerySchema,
+  announcementsResponseSchema,
 } from "./schemas";
 
 const registry = new OpenAPIRegistry();
@@ -547,6 +550,85 @@ const internalDescription =
   "Internal endpoint. Not part of the public data API: " +
   "(provider callback / wallet-only cash-out surface served on behalf of the Veil wallet client).";
 
+// Push admin routes: operator-only, gated behind OPS_TOKEN, mounted without
+// cors(). Like the offramp routes they are internal admin surfaces, not public
+// data API endpoints.
+const pushAdminDescription =
+  "Internal endpoint. Not part of the public data API: operator push-sending surface, gated behind OPS_TOKEN. " +
+  "Answers 503 `not_configured` when OPS_TOKEN is unset on the deployment.";
+
+const pushNotConfiguredResponse = {
+  description: "Ops endpoints are not configured on this deployment (OPS_TOKEN is unset)",
+  content: { "application/json": { schema: errorResponseSchema } },
+};
+
+registry.registerPath({
+  method: "post",
+  path: "/ops/push",
+  summary: "Send push messages (admin)",
+  description: pushAdminDescription,
+  "x-internal": true,
+  responses: {
+    202: { description: "Queued" },
+    401: { description: "Unauthorized", content: { "application/json": { schema: errorResponseSchema } } },
+    503: pushNotConfiguredResponse,
+    ...commonErrorResponses,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/ops/push/tokens",
+  summary: "Register a push token (admin)",
+  description:
+    pushAdminDescription +
+    " The raw device token is hashed with SHA-256 before storage and is never persisted or echoed back.",
+  "x-internal": true,
+  request: {
+    body: {
+      content: {
+        "application/json": {
+          schema: pushTokenRegistrationSchema,
+        },
+      },
+    },
+  },
+  responses: {
+    200: { description: "Registered (or re-activated)", content: { "application/json": { schema: { type: "object" } } } },
+    400: { description: "Bad Request", content: { "application/json": { schema: errorResponseSchema } } },
+    401: { description: "Unauthorized", content: { "application/json": { schema: errorResponseSchema } } },
+    503: pushNotConfiguredResponse,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/ops/push/tickets",
+  summary: "List push tickets (admin audit)",
+  description: pushAdminDescription,
+  "x-internal": true,
+  responses: {
+    200: { description: "OK", content: { "application/json": { schema: { type: "object" } } } },
+    401: { description: "Unauthorized", content: { "application/json": { schema: errorResponseSchema } } },
+    503: pushNotConfiguredResponse,
+    ...commonErrorResponses,
+  },
+});
+
+registry.registerPath({
+  method: "delete",
+  path: "/ops/push/tokens/{tokenhash}",
+  summary: "Mark a push token inactive (admin)",
+  description: pushAdminDescription,
+  "x-internal": true,
+  responses: {
+    200: { description: "OK", content: { "application/json": { schema: { type: "object" } } } },
+    401: { description: "Unauthorized", content: { "application/json": { schema: errorResponseSchema } } },
+    503: pushNotConfiguredResponse,
+    ...commonErrorResponses,
+  },
+});
+
 registry.registerPath({
   method: "post",
   path: "/webhooks/linq",
@@ -778,6 +860,24 @@ if (getOhlcRefreshIntervalMs() !== undefined) {
     },
   });
 }
+
+registry.registerPath({
+  method: "get",
+  path: "/stealth/announcements",
+  summary: "Stealth payment announcement feed",
+  description:
+    "Queries stealth payment announcements by ledger range, filterable by a 1-byte view tag. Requests containing viewing keys, meta-addresses, or candidate recipient addresses are rejected to preserve receiver anonymity.",
+  request: {
+    query: announcementsQuerySchema,
+  },
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: announcementsResponseSchema } },
+    },
+    ...commonErrorResponses,
+  },
+});
 
 const generator = new OpenApiGeneratorV3(registry.definitions);
 const document = generator.generateDocument({

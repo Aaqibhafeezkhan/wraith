@@ -109,8 +109,11 @@ describe("the surface policy", () => {
     ["POST", "/webhooks", "allowlist"],
     ["DELETE", "/webhooks/7", "allowlist"],
     ["GET", "/metrics", "allowlist"],
-    // Server to server: the provider's own callback.
+    // Server to server: the provider's own callback, and the operator surface.
     ["POST", "/webhooks/linq", "server"],
+    ["POST", "/ops/push", "server"],
+    ["GET", "/ops/push/tickets", "server"],
+    ["GET", "/ops/failures", "server"],
   ])("answers %s %s with %s", (method, path, policy) => {
     expect(corsPolicyFor(path, method).policy).toBe(policy);
   });

@@ -28,6 +28,7 @@ import { prisma } from "../db";
 import { sendError } from "./errors";
 import { isMoneyFailureKind, isMoneyFailureRail } from "../linq/moneyFailures";
 import { hasNetworkSelector, requestNetwork } from "../middleware/network";
+import { createPushRouter } from "../push/route";
 
 function isConfigured(): boolean {
   return Boolean(process.env.OPS_TOKEN?.trim());
@@ -211,6 +212,13 @@ export function createOpsRouter(): Router {
       sendError(res, 500, "internal_error", "Could not list failures");
     }
   });
+
+  // ─── Push (Expo) admin surface ────────────────────────────────────────────
+  // Mounted after the gate above, so every /ops/push route inherits the same
+  // OPS_TOKEN check: send a batch, list the stored tickets (tokens redacted),
+  // and retire a token by its hash. No cors(): /ops is an operator surface, not
+  // a browser API.
+  router.use("/push", createPushRouter());
 
   return router;
 }

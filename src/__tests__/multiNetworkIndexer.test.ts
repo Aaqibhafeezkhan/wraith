@@ -21,11 +21,14 @@ import {
   isIndexerRunning,
   getIndexerUnstartedReason,
   stopIndexerLoops,
+  _createLoopForTesting,
+  _pollOnceForTesting,
   _resetIndexerLoops,
 } from "../indexer";
-import { Asset, Networks } from "@stellar/stellar-sdk";
+import { Asset, Networks, StrKey } from "@stellar/stellar-sdk";
 import { getRpc, validateNetworkConfig, _resetRpcClients } from "../rpc";
 import { currentNetwork, enabledNetworks, parseNetwork } from "../network";
+import { prisma } from "../db";
 
 const ENV_KEYS = [
   "NETWORKS",
@@ -37,6 +40,9 @@ const ENV_KEYS = [
   "NFT_CONTRACT_IDS",
   "NFT_CONTRACT_IDS_TESTNET",
   "NFT_CONTRACT_IDS_MAINNET",
+  "LP_POOL_CONTRACT_IDS",
+  "LP_POOL_CONTRACT_IDS_TESTNET",
+  "LP_POOL_CONTRACT_IDS_MAINNET",
   "SOROBAN_RPC_URL",
   "STELLAR_RPC_URL",
   "SOROBAN_RPC_URL_TESTNET",
@@ -166,6 +172,43 @@ describe("per-network watch lists", () => {
 
     expect(resolveSacContractIds("testnet")).toEqual(["CSHARED"]);
     expect(resolveNftContractIds("testnet")).toEqual(["CNFT_SHARED"]);
+  });
+
+  it("includes configured LP pools in the RPC watch list and passes them to fetchEvents (#443)", async () => {
+    const poolId = StrKey.encodeContract(Buffer.alloc(32, 9));
+    process.env.LP_POOL_CONTRACT_IDS_TESTNET = poolId;
+
+    expect(resolveWatchedContractIds("testnet")).toContain(poolId);
+
+    const fetchEvents = jest.fn(async () => ({ events: [], highestLedger: 100 }));
+    const loop = _createLoopForTesting("testnet", {
+      sourceSwitcher: {
+        fetchEvents,
+        getLatestLedger: async () => 100,
+      } as never,
+    });
+    expect(loop.allContractIds).toContain(poolId);
+    expect(loop.knownLpPools.has(poolId)).toBe(true);
+
+    const upsertSpy = jest.spyOn(prisma.indexerState, "upsert").mockResolvedValueOnce({} as never);
+    try {
+      await _pollOnceForTesting(loop, 90, 100);
+    } finally {
+      upsertSpy.mockRestore();
+    }
+
+    expect(fetchEvents).toHaveBeenCalledTimes(1);
+    const [, , contractIds] = fetchEvents.mock.calls[0] as unknown as [number, number, string[], number];
+    expect(contractIds).toContain(poolId);
+  });
+
+  it("plans a network to run when only LP_POOL_CONTRACT_IDS_<NETWORK> is configured (#443)", () => {
+    const mainnetPool = StrKey.encodeContract(Buffer.alloc(32, 10));
+    process.env.SOROBAN_RPC_URL_MAINNET = "https://mainnet.example.invalid";
+    process.env.LP_POOL_CONTRACT_IDS_MAINNET = mainnetPool;
+
+    expect(resolveWatchedContractIds("mainnet")).toEqual([mainnetPool]);
+    expect(planNetworks(["mainnet"])).toEqual(["mainnet"]);
   });
 });
 

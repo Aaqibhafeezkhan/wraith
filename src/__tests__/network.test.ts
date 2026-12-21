@@ -260,13 +260,23 @@ describe("destructive operations cannot cross networks", () => {
   // 1.7 GB.
   it("pruneOldTransfers prunes every indexed table, not just transfers", async () => {
     await db.pruneOldTransfers("testnet");
-    for (const model of ["tokenTransfer", "nftTransfer", "hostFnLog", "lpShareTransfer"]) {
+    for (const model of ["tokenTransfer", "hostFnLog", "lpShareTransfer"]) {
       const where = lastWhere(model, "deleteMany");
       expect(where.network).toBe("testnet");
       // Pruning is by age, never by ledger: a quiet network's sequence number
       // says nothing about how old a row is.
       expect(where.ledgerClosedAt).toHaveProperty("lt");
     }
+
+    // NFT rows are pruned by one raw statement since #441, because the newest
+    // row of each token must survive and `deleteMany` cannot say that. It is
+    // still pruned, still by age, and still for this network only.
+    const nftDelete = raw.find((r) => r.strings.join("?").includes('DELETE FROM wraith."NftTransfer"'));
+    expect(nftDelete).toBeDefined();
+    expect(nftDelete!.strings.join("?")).toContain('t."ledgerClosedAt" <');
+    expect(nftDelete!.values[0]).toBe("testnet");
+    expect(nftDelete!.values[1]).toBeInstanceOf(Date);
+    expect(calls.some((c) => c.model === "nftTransfer" && c.op === "deleteMany")).toBe(false);
   });
 });
 

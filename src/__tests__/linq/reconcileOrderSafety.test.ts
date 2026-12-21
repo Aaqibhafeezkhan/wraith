@@ -62,6 +62,8 @@ jest.mock("../../db", () => ({
     offrampOrder: model("offrampOrder"),
     ngnOrder: model("ngnOrder"),
     moneyFailure: {
+      // An incident is already on record, so a repeat sighting writes nothing.
+      findUnique: jest.fn(async () => ({ id: 1 })),
       upsert: jest.fn(async () => ({})),
     },
   },

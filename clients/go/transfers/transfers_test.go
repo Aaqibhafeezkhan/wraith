@@ -73,6 +73,59 @@ func TestIncomingWithTotal(t *testing.T) {
 	if page.Total == nil || *page.Total != 3 {
 		t.Errorf("total = %v, want 3", page.Total)
 	}
+	if page.HasMore {
+		t.Errorf("hasMore = true, want false")
+	}
+	if page.NextCursor != nil {
+		t.Errorf("nextCursor = %v, want nil", page.NextCursor)
+	}
+}
+
+// A requested total of zero is present-but-zero, distinct from the absent
+// total in TestIncoming: Total must be a non-nil pointer to 0.
+func TestIncomingWithZeroTotal(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("includeTotal") != "true" {
+			t.Errorf("includeTotal not set")
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"hasMore":false,"total":0,"limit":50,"offset":0,"nextCursor":null,"transfers":[]}`))
+	}))
+	defer srv.Close()
+
+	c := transfers.New(wraith.New(srv.URL))
+	page, err := c.Incoming(context.Background(), "GABC", &transfers.ListParams{IncludeTotal: true})
+	if err != nil {
+		t.Fatalf("Incoming: %v", err)
+	}
+	if page.Total == nil || *page.Total != 0 {
+		t.Errorf("total = %v, want pointer to 0", page.Total)
+	}
+}
+
+// hasMore=true comes with a non-null nextCursor to pass back for the
+// following page; total stays absent when it was not requested.
+func TestIncomingHasMoreWithCursor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"hasMore":true,"limit":1,"offset":0,"nextCursor":"cursor-1","transfers":[{"id":2,"contractId":"CABC","eventType":"transfer","fromAddress":"GFROM","toAddress":"GABC","amount":"7","displayAmount":"0.0000007","ledger":11,"ledgerClosedAt":"2026-01-01T00:00:00Z","txHash":"deadbeef","eventId":"evt-2"}]}`))
+	}))
+	defer srv.Close()
+
+	c := transfers.New(wraith.New(srv.URL))
+	page, err := c.Incoming(context.Background(), "GABC", &transfers.ListParams{Limit: wraith.IntPtr(1)})
+	if err != nil {
+		t.Fatalf("Incoming: %v", err)
+	}
+	if !page.HasMore {
+		t.Errorf("hasMore = false, want true")
+	}
+	if page.NextCursor == nil || *page.NextCursor != "cursor-1" {
+		t.Errorf("nextCursor = %v, want cursor-1", page.NextCursor)
+	}
+	if page.Total != nil {
+		t.Errorf("total = %v, want nil (not requested)", page.Total)
+	}
 }
 
 // TestByTxDecodesObject verifies that ByTx decodes the real API response shape:
@@ -96,6 +149,28 @@ func TestByTxDecodesObject(t *testing.T) {
 	}
 	if len(list) != 1 || list[0].EventType != "mint" {
 		t.Errorf("unexpected list: %+v", list)
+	}
+}
+
+// A transaction with no token events returns an empty array inside the
+// same envelope, not a bare array and not an error.
+func TestByTxEmpty(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/transfers/tx/abc123" {
+			t.Errorf("path = %q", r.URL.Path)
+		}
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"transfers":[]}`))
+	}))
+	defer srv.Close()
+
+	c := transfers.New(wraith.New(srv.URL))
+	list, err := c.ByTx(context.Background(), "abc123")
+	if err != nil {
+		t.Fatalf("ByTx: %v", err)
+	}
+	if list == nil || len(list) != 0 {
+		t.Errorf("list = %v, want empty non-nil slice", list)
 	}
 }
 
@@ -139,6 +214,15 @@ func TestOutgoingAndForAddress(t *testing.T) {
 			}
 			if page.Limit != 50 {
 				t.Errorf("limit = %d, want 50", page.Limit)
+			}
+			if page.HasMore {
+				t.Errorf("hasMore = true, want false")
+			}
+			if page.Total != nil {
+				t.Errorf("total = %v, want nil (not requested)", page.Total)
+			}
+			if page.NextCursor != nil {
+				t.Errorf("nextCursor = %v, want nil", page.NextCursor)
 			}
 		})
 	}

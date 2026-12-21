@@ -366,6 +366,46 @@ export async function clearBackfillCursor(network?: Network): Promise<void> {
 const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS ?? "30", 10);
 
 /**
+ * Delete NFT transfer rows older than `cutoff`, except the newest row of each
+ * token.
+ *
+ * Ownership is not history (#441). `getNftOwnership` reads a token's owner off
+ * its newest row, and a collection that mints straight to the buyer never moves
+ * the token again, so that newest row is often the only one there is. Deleting
+ * it by age made a token minted 31 days ago answer "never seen". So history is
+ * still trimmed, but the newest row per (network, contractId, tokenId) stays,
+ * however old. When that row is a burn it stays too: it is what says "burned"
+ * rather than "never seen".
+ *
+ * "Newest" is the same order `getNftOwnership` reads in: ledger, then eventId.
+ * A prune that picked a different survivor than the reader would keep the
+ * wrong row.
+ *
+ * Raw SQL because the keep-the-newest rule is a correlated subquery that
+ * `deleteMany` cannot express. Scoped to one network in both the outer delete
+ * and the subquery, so pruning one chain can neither delete the other's rows
+ * nor keep a row because of the other's.
+ */
+async function pruneNftTransfers(net: Network, cutoff: Date): Promise<number> {
+  return prisma.$executeRaw`
+    DELETE FROM wraith."NftTransfer" AS t
+    WHERE t."network" = ${net}
+      AND t."ledgerClosedAt" < ${cutoff}
+      AND EXISTS (
+        SELECT 1
+        FROM wraith."NftTransfer" AS newer
+        WHERE newer."network"    = t."network"
+          AND newer."contractId" = t."contractId"
+          AND newer."tokenId"    = t."tokenId"
+          AND (
+            newer."ledger" > t."ledger"
+            OR (newer."ledger" = t."ledger" AND newer."eventId" > t."eventId")
+          )
+      )
+  `;
+}
+
+/**
  * Delete indexed events older than RETENTION_DAYS to keep the DB within
  * free-tier limits. Returns the number of rows deleted across all tables.
  *
@@ -398,7 +438,7 @@ export async function pruneOldTransfers(network?: Network): Promise<number> {
   const deleted: Record<string, number> = {};
   for (const [label, run] of [
     ["transfers", () => prisma.tokenTransfer.deleteMany({ where })],
-    ["nftTransfers", () => prisma.nftTransfer.deleteMany({ where })],
+    ["nftTransfers", async () => ({ count: await pruneNftTransfers(net, cutoff) })],
     ["hostFnLogs", () => prisma.hostFnLog.deleteMany({ where })],
     ["lpShareTransfers", () => prisma.lpShareTransfer.deleteMany({ where })],
   ] as const) {
@@ -780,19 +820,63 @@ export async function queryNftTransfers(params: NftTransferQueryParams) {
 }
 
 /**
- * Return the current owner of a token: the toAddress of its most recent transfer.
+ * What the index knows about one token's holder (#441).
+ *
+ *  - `owned`   — the newest event gave the token to `owner`.
+ *  - `burned`  — the newest event is a burn: the token existed and has no owner.
+ *  - `unknown` — no event for this token is indexed at all.
+ *
+ * `burned` and `unknown` are different facts that both used to come back as
+ * "no owner". A route can answer them differently without another query.
+ */
+export type NftOwnership =
+  | { status: "owned"; owner: string }
+  | { status: "burned" }
+  | { status: "unknown" };
+
+/**
+ * Resolve a token's holder from its newest event.
+ *
+ * Newest means highest ledger, then highest `eventId`. Not `id`: that is
+ * insertion order, and a backfill inserts old ledgers after new ones, so two
+ * events in one ledger can land in either order. `eventId` is the Stellar RPC
+ * paging token — a fixed-width ledger/transaction/operation position followed
+ * by the event's index — so comparing it as text follows the order the events
+ * happened in. It is also unique per network, so no two rows ever tie.
+ *
+ * The row is read without a `toAddress` filter on purpose. A burn is stored
+ * with `toAddress = null`; filtering those rows out made the lookup fall back
+ * to whoever held the token before the burn.
+ */
+export async function getNftOwnership(
+  contractId: string,
+  tokenId: string,
+  network?: Network
+): Promise<NftOwnership> {
+  const latest = await prisma.nftTransfer.findFirst({
+    where: { network: resolveNetwork(network), contractId, tokenId },
+    orderBy: [{ ledger: "desc" }, { eventId: "desc" }],
+    select: { toAddress: true },
+  });
+  if (!latest) return { status: "unknown" };
+  if (latest.toAddress === null) return { status: "burned" };
+  return { status: "owned", owner: latest.toAddress };
+}
+
+/**
+ * Return the current owner of a token, or null when it has none to report.
+ *
+ * Null covers both a burned token and a token that was never indexed; the
+ * route still answers 404 for either. Use {@link getNftOwnership} to tell them
+ * apart.
  */
 export async function getNftOwner(
   contractId: string,
   tokenId: string,
   network?: Network
 ): Promise<string | null> {
-  const latest = await prisma.nftTransfer.findFirst({
-    where: { network: resolveNetwork(network), contractId, tokenId, toAddress: { not: null } },
-    orderBy: [{ ledger: "desc" }, { id: "desc" }],
-    select: { toAddress: true },
-  });
-  return latest?.toAddress ?? null;
+  const ownership = await getNftOwnership(contractId, tokenId, network);
+  return ownership.status === "owned" ? ownership.owner : null;
 }
 
 // ─── Account summary helpers ───────────────────────────────────────────────
@@ -1160,3 +1244,13 @@ export async function queryPopularAssets(params: PopularAssetsQueryParams) {
 
   return { total, assets };
 }
+
+// ─── Stealth Announcements ──────────────────────────────────────────────────
+export {
+  queryAnnouncements,
+  upsertAnnouncements,
+  type StealthAnnouncementRecord,
+  type AnnouncementQueryParams,
+  type AnnouncementPage,
+} from "./stealth/announcements";
+

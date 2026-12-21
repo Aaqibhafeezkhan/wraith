@@ -29,6 +29,7 @@
  * | naira rails       | `/ngn/*`                                     | allow-list  |
  * | webhook admin     | `/webhooks` (not `/webhooks/linq`)            | allow-list  |
  * | provider callback | `POST /webhooks/linq`                        | server      |
+ * | ops admin         | `/ops/*` (`failures`, `push`)                 | server      |
  * | metrics           | `GET /metrics`                               | allow-list  |
  * | any other write   | a write nobody has classified yet            | allow-list  |
  *
@@ -169,6 +170,13 @@ const CORS_RULES: readonly CorsRule[] = [
   { surface: "offramp-orders", path: "/offramp/orders", methods: "*", policy: "allowlist" },
   { surface: "offramp-verify-bank", path: "/offramp/verify-bank", methods: "*", policy: "allowlist" },
   { surface: "offramp-trustline", path: "/offramp/trustline", methods: "*", policy: "allowlist" },
+  // The operator surface (money failures, push tickets). It is token-gated by
+  // OPS_TOKEN and it is not a browser API: no page on any origin has business
+  // reading it. `server`, not `allowlist`, because a browser must not merely be
+  // refused — it must not receive CORS headers at all — and because a mis-set
+  // OPS_TOKEN should still reach the gate that explains itself rather than
+  // failing here first. CORS is not authentication; the token still is.
+  { surface: "ops-admin", path: "/ops", methods: "*", policy: "server" },
   // A scraper, not a page.
   { surface: "metrics", path: "/metrics", methods: "*", policy: "allowlist" },
   // Read-only schema: a POST here is a query, not a mutation.

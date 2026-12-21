@@ -9,13 +9,19 @@ import { Counter } from "prom-client";
 import { registry } from "./metrics";
 
 /**
- * Count of plain-WS subscribers terminated because their send buffer exceeded
- * MAX_BUFFERED_BYTES.  No address label — subscriber addresses must not become
- * label values (unbounded cardinality).
+ * Count of plain-WS subscribers closed because they stopped reading fast
+ * enough (send buffer exceeded MAX_BUFFERED_BYTES; close code 1013).
+ *
+ * Labelled by `reason` only, from a fixed vocabulary — currently just
+ * "buffer_exceeded".  Never a subscriber address: addresses are unbounded
+ * cardinality and would make /metrics grow until it cannot be scraped.
+ * The `wraith_` prefix matches the other service-owned counters that need
+ * distinguishing from library/process metrics in a shared scrape.
  */
 export const wsSlowSubscribersTotal = new Counter({
-  name: "ws_slow_subscribers_total",
-  help: "Plain-WS subscribers terminated for exceeding the send-buffer limit",
+  name: "wraith_ws_slow_subscribers_total",
+  help: "Plain-WS subscribers closed for not reading fast enough, by reason",
+  labelNames: ["reason"] as const,
   registers: [registry],
 });
 
@@ -25,11 +31,27 @@ export const wsSlowSubscribersTotal = new Counter({
  */
 const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
 
-function heartbeatIntervalMs(): number {
+/**
+ * Floor for WS_HEARTBEAT_INTERVAL_MS (1 second).
+ *
+ * A socket is terminated when it misses one pong, so the interval is also
+ * the grace period a healthy client gets to answer.  Below ~1 s that grace
+ * is shorter than a normal mobile-network round trip under load, so a
+ * misconfigured tiny value (e.g. "30" meaning 30 s) would mass-terminate
+ * healthy subscribers and churn pings.  Values under the floor are clamped
+ * up to it rather than honoured or silently replaced with the default, so
+ * an operator who asked for fast dead-connection detection still gets the
+ * fastest safe setting.
+ */
+export const MIN_HEARTBEAT_INTERVAL_MS = 1_000;
+
+/** Effective heartbeat interval: env override, floored, defaulting to 30 s. */
+export function heartbeatIntervalMs(): number {
   const raw = process.env.WS_HEARTBEAT_INTERVAL_MS;
   if (!raw) return DEFAULT_HEARTBEAT_INTERVAL_MS;
   const n = parseInt(raw, 10);
-  return Number.isFinite(n) && n > 0 ? n : DEFAULT_HEARTBEAT_INTERVAL_MS;
+  if (!Number.isFinite(n) || n <= 0) return DEFAULT_HEARTBEAT_INTERVAL_MS;
+  return Math.max(n, MIN_HEARTBEAT_INTERVAL_MS);
 }
 
 // Matches /subscribe/<Stellar address>, ignoring any query string (#163).
@@ -96,15 +118,18 @@ export interface WebSocketServerHandle {
  *
  * **Backpressure** (#407): before each send, `ws.bufferedAmount` is checked
  * against MAX_BUFFERED_BYTES.  A subscriber whose buffer is full is closed with
- * code 1008 and counted in `ws_slow_subscribers_total`.  Closing is the honest
- * choice for a payments feed: a client that silently misses a transfer is worse
- * off than one that reconnects and re-reads history over REST.
+ * code 1013 (try again later — the client did nothing wrong, it is just not
+ * keeping up; 1008 stays reserved for an invalid path/network selector) and
+ * counted in `wraith_ws_slow_subscribers_total{reason="buffer_exceeded"}`.
+ * Closing is the honest choice for a payments feed: a client that silently
+ * misses a transfer is worse off than one that reconnects and re-reads history
+ * over REST.
  *
- * **Heartbeat** (#408): every WS_HEARTBEAT_INTERVAL_MS (default 30 s) the
- * server pings every connected socket.  A socket that has not answered the
- * previous ping with a pong is terminated and its emitter listener is removed.
- * This catches half-open TCP connections (phone loses signal, laptop sleeps)
- * that never send a close frame.
+ * **Heartbeat** (#408): every WS_HEARTBEAT_INTERVAL_MS (default 30 s, floored
+ * at MIN_HEARTBEAT_INTERVAL_MS) the server pings every connected socket.  A
+ * socket that has not answered the previous ping with a pong is terminated and
+ * its emitter listener is removed.  This catches half-open TCP connections
+ * (phone loses signal, laptop sleeps) that never send a close frame.
  */
 export function attachWebSocketServer(server: Server): WebSocketServerHandle {
   const wss = new WebSocketServer({ noServer: true });
@@ -154,16 +179,19 @@ export function attachWebSocketServer(server: Server): WebSocketServerHandle {
       if (transfer.toAddress !== address && transfer.fromAddress !== address) return;
 
       // A subscriber that stops reading grows ws.bufferedAmount without bound.
-      // Closing with 1008 is the honest choice for a payments feed: a client
-      // that silently misses a transfer is worse off than one that reconnects
-      // and re-reads history over REST.  The GraphQL subscription path uses a
-      // drop-and-notice strategy because GraphQL has a richer wire protocol to
-      // carry that notice; here the only channel is the transfer stream itself,
-      // and inserting gap notices inline would corrupt any consumer that
-      // expects only TransferEvent objects.
+      // Closing with 1013 (try again later) is the honest choice for a
+      // payments feed: a client that silently misses a transfer is worse off
+      // than one that reconnects and re-reads history over REST, and 1013 —
+      // unlike 1008, kept for an invalid path/network selector — tells the
+      // client this is transient backpressure, not a request it must fix.
+      // The GraphQL subscription path uses a drop-and-notice strategy because
+      // GraphQL has a richer wire protocol to carry that notice; here the only
+      // channel is the transfer stream itself, and inserting gap notices
+      // inline would corrupt any consumer that expects only TransferEvent
+      // objects.
       if (ws.bufferedAmount > MAX_BUFFERED_BYTES) {
-        wsSlowSubscribersTotal.inc();
-        ws.close(1008, "Send buffer exceeded: client is not reading fast enough");
+        wsSlowSubscribersTotal.inc({ reason: "buffer_exceeded" });
+        ws.close(1013, "Send buffer exceeded: client is not reading fast enough");
         return;
       }
 

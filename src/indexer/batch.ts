@@ -36,6 +36,12 @@ import { enrichNftMetadata } from "./nft-metadata";
 import { isNftEvent, parseNftEvents, fetchNftMetadata } from "../ingester/nft";
 import { getTokenMetadata } from "../tokenCache";
 import { transfersStoredTotal, eventsSkippedTotal } from "../metrics";
+import {
+  announcementEventsFrom,
+  parseAnnouncementEvents,
+  resolveStealthAnnouncerContractIds,
+  upsertAnnouncements,
+} from "../stealth/announcements";
 import type { RawEvent } from "../rpc";
 import type { Network } from "../network";
 
@@ -57,11 +63,12 @@ export type BatchResult = {
   fungibleInserted: number;
   nftInserted: number;
   lpInserted: number;
+  announcementsInserted?: number;
 };
 
 /** Total rows newly stored by a batch, across every record type. */
 export function batchTotal(r: BatchResult): number {
-  return r.fungibleInserted + r.nftInserted + r.lpInserted;
+  return r.fungibleInserted + r.nftInserted + r.lpInserted + (r.announcementsInserted ?? 0);
 }
 
 /**
@@ -197,5 +204,23 @@ export async function processEventBatch(
     }
   }
 
-  return { fungibleInserted: inserted, nftInserted, lpInserted };
+  // ── Stealth Announcement path (#1320) ──────────────────────────────────────
+  // Only from a configured announcer contract: see announcementEventsFrom.
+  const announcementRawEvents = announcementEventsFrom(events, resolveStealthAnnouncerContractIds(net));
+  const announcementRecords   = parseAnnouncementEvents(announcementRawEvents);
+  const announcementsDropped  = announcementRawEvents.length - announcementRecords.length;
+  if (announcementsDropped > 0) {
+    eventsSkippedTotal.inc({ network: net, reason: "announcement_parse" }, announcementsDropped);
+    console.warn(`[indexer/${net}] Dropped ${announcementsDropped} stealth announcements (parse failure) in this batch`);
+  }
+  const announcementsInserted = await upsertAnnouncements(announcementRecords, net).catch((e: unknown) => {
+    // Not rethrown, so one table cannot stop every transfer being indexed.
+    // But a lost announcement is a payment nobody finds, so it is counted
+    // where an operator will see it, not only logged.
+    eventsSkippedTotal.inc({ network: net, reason: "announcement_store" }, announcementRecords.length);
+    console.error(`[indexer/${net}] Announcement upsert failed; ${announcementRecords.length} announcements NOT stored:`, e);
+    return 0;
+  });
+
+  return { fungibleInserted: inserted, nftInserted, lpInserted, announcementsInserted };
 }

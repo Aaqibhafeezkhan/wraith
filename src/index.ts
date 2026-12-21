@@ -5,7 +5,7 @@ import { randomUUID } from "crypto";
 import { createApp } from "./api";
 import { startAllIndexers } from "./indexer";
 import { prisma } from "./db";
-import { attachWebSocketServer } from "./ws";
+import { attachWebSocketServer, type WebSocketServerHandle } from "./ws";
 import { attachGraphQLSubscriptions, SUBSCRIPTIONS_PATH } from "./graphql/subscriptions";
 import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
@@ -13,6 +13,8 @@ import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks } from "./network";
+import { ExpoClient } from "./push/expoClient";
+import { createReceiptScheduler, type PushScheduler } from "./push/scheduler";
 import { isDatabaseUnreachable, onlyAddsUniqueConstraints, pushSchema } from "./schemaGuard";
 import { auditMigrationHistory, missingSchemaObjects } from "./schemaState";
 import { startOhlcRefreshWorker } from "./workers/ohlc-refresh";
@@ -243,9 +245,18 @@ async function main() {
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
   let stopOhlcRefreshWorker: (() => void) | undefined;
+  // Assigned when the WS server is attached below; declared here so shutdown
+  // (registered before the HTTP server exists) can stop its heartbeat.
+  let wsHandle: WebSocketServerHandle | undefined;
+  // Declared before the shutdown handler, not where it is started further
+  // down: a signal that arrives in between would otherwise hit a variable that
+  // does not exist yet, and the handler would throw instead of shutting down.
+  let pushScheduler: PushScheduler | undefined;
   const shutdown = async (signal: string) => {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
+    wsHandle?.close();
     stopOhlcRefreshWorker?.();
+    pushScheduler?.stop();
     await prisma.$disconnect();
     process.exit(0);
   };
@@ -257,7 +268,7 @@ async function main() {
   const server = http.createServer(app);
 
   // Attach WebSocket upgrade handler — clients connect to /subscribe/:address
-  attachWebSocketServer(server);
+  wsHandle = attachWebSocketServer(server);
 
   // Attach GraphQL subscriptions — clients connect to /graphql/subscriptions
   attachGraphQLSubscriptions(server);
@@ -267,6 +278,31 @@ async function main() {
     logger.info("server.ws_ready", { route: "startup", status: 0, durationMs: 0, requestId: bootId, path: "/subscribe/:address" });
     logger.info("server.graphql_ready", { route: "startup", status: 0, durationMs: 0, requestId: bootId, path: SUBSCRIPTIONS_PATH });
   });
+
+  // ── Start the Expo receipt poller ─────────────────────────────────────────
+  // Receipts are polled through the same Expo client the sender uses. Push is
+  // operational without EXPO_ACCESS_TOKEN (Expo only requires it when push
+  // security is enabled), so an absent token must not block startup: the
+  // scheduler catches every sweep error and the next tick retries. The
+  // immediate first tick is backgrounded, never awaited here.
+  try {
+    pushScheduler = createReceiptScheduler(new ExpoClient());
+    pushScheduler.start();
+    logger.info("push.receipt_scheduler.started", {
+      route: "startup",
+      status: 0,
+      durationMs: 0,
+      requestId: bootId,
+    });
+  } catch (err) {
+    logger.error("push.receipt_scheduler.start_failed", {
+      route: "startup",
+      status: 0,
+      durationMs: 0,
+      requestId: bootId,
+      errorName: (err as Error)?.name ?? "unknown error",
+    });
+  }
 
   // ── Start webhook worker ───────────────────────────────────────────────────
   startWebhookWorker();
@@ -285,6 +321,7 @@ async function main() {
   // API-only deployments skip the indexer, so without this explicit seed their
   // displayAmount values would silently fall back to 7 decimals for every token.
   await Promise.all(enabledNetworks().map((network) => initTokenCache(network)));
+
 
   // Opt in only after the OHLC tables and refresh functions are available.
   const ohlcIntervalMs = getOhlcRefreshIntervalMs();
