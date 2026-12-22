@@ -3,6 +3,7 @@ package wraith
 import (
 	"net/url"
 	"strconv"
+	"strings"
 )
 
 // AddString sets key=val on q when val is non-empty.
@@ -20,12 +21,22 @@ func AddInt(q url.Values, key string, val *int) {
 	}
 }
 
-// AddStrings appends one key=v entry per value (e.g. repeated eventType filters).
+// AddStrings sets key to the values joined with commas, as one entry:
+// eventType=transfer,mint. The API reads a list that way. For a repeated key
+// (eventType=transfer&eventType=mint) it keeps only the first value, so
+// sending one entry per value would drop the rest without an error.
+//
+// Empty strings are left out, and nothing is set when no value remains. The
+// comma is sent as %2C, which the server decodes before it splits the list.
 func AddStrings(q url.Values, key string, vals []string) {
+	kept := make([]string, 0, len(vals))
 	for _, v := range vals {
 		if v != "" {
-			q.Add(key, v)
+			kept = append(kept, v)
 		}
+	}
+	if len(kept) > 0 {
+		q.Set(key, strings.Join(kept, ","))
 	}
 }
 
