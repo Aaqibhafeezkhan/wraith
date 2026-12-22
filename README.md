@@ -60,6 +60,8 @@ npm install
 npx prisma generate
 ```
 
+> `npm run build`, `npm run typecheck`, and `npm test` automatically run `prisma generate` when the generated client is missing or out of sync with `prisma/schema.prisma`. If you run `npx tsc --noEmit` directly after a schema change, run `npx prisma generate` first (or `npm run db:check` to verify the client is up to date).
+
 ### 2. Configure
 
 ```bash
