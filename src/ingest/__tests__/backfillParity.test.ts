@@ -271,6 +271,11 @@ function buildFixtureEvents(): RawEvent[] {
     // LP pool explicit deposit followed by bare mint in a later chunk (knownLpPools propagation)
     ev(POOL, 18, [sym("deposit"), addr(ALICE)], i128(1000n)),
     ev(POOL, 21, [sym("mint"), addr(ADMIN), addr(BOB)], i128(500n)),
+    // 4-topic SAC transfer (asset string topic, i128 amount — #364: used to be
+    // filed as an NFT) and the reverse 3-topic NFT transfer (u32 token id in
+    // the value). Backfill must classify both exactly as the live path does.
+    ev(SAC_A, 20, [sym("transfer"), addr(ALICE), addr(BOB), nativeToScVal("native", { type: "string" })], i128(300n)),
+    ev(NFT_C, 22, [sym("transfer"), addr(BOB), addr(ALICE)], u32(100)),
     // Event from an unwatched contract — neither path should request or store it
     ev(UNWATCHED_CONTRACT, 19, [sym("transfer"), addr(ALICE), addr(BOB)], i128(999n)),
   ];
@@ -326,15 +331,23 @@ describe("backfill parity with live indexer & live notification control", () => 
     const liveSnap = tableSnapshot();
 
     // Sanity-check that every record family actually populated
-    expect(liveSnap.transfers).toHaveLength(4); // SAC_A transfer, SAC_B transfer+mint, POOL bare mint
-    expect(liveSnap.nftTransfers).toHaveLength(5); // 3 transfers + 1 mint + 1 burn
-    expect(liveSnap.nftMetadata).toHaveLength(3); // tokens 7, 8, and 99
+    expect(liveSnap.transfers).toHaveLength(5); // SAC_A 3- and 4-topic transfers, SAC_B transfer+mint, POOL bare mint
+    expect(liveSnap.nftTransfers).toHaveLength(6); // 3 topic-id transfers + 1 value-id transfer + 1 mint + 1 burn
+    expect(liveSnap.nftMetadata).toHaveLength(4); // tokens 7, 8, 99, and 100
     expect(liveSnap.summaries.length).toBeGreaterThan(0);
-    expect(liveSnap.hostFn).toHaveLength(10); // all 10 watched events
+    expect(liveSnap.hostFn).toHaveLength(12); // all 12 watched events
     expect(liveSnap.lp).toHaveLength(2); // explicit deposit + learned-pool bare mint
     expect(liveSnap.tokenMetadataLookups).toEqual(
       [`testnet:${SAC_A}`, `testnet:${SAC_B}`, `testnet:${POOL}`].sort(),
     );
+    // #364 layouts, explicitly: the 4-topic SAC amount is a TokenTransfer
+    // (never an NftTransfer with tokenId "native"), and the 3-topic NFT
+    // token id in the value is an NftTransfer.
+    const transferAmounts = liveSnap.transfers.map(([, r]) => (r as Row).amount);
+    expect(transferAmounts).toContain("300");
+    const nftTokenIds = liveSnap.nftTransfers.map(([, r]) => (r as Row).tokenId);
+    expect(nftTokenIds).toContain("100");
+    expect(nftTokenIds).not.toContain("native");
 
     // 2. Reset DB store and run backfill across [1, 50) in small chunks
     mockResetStore();

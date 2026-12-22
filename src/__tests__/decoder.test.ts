@@ -1,4 +1,4 @@
-import { xdr } from "@stellar/stellar-sdk";
+import { Address, nativeToScVal, xdr } from "@stellar/stellar-sdk";
 import { parseEvent, parseEvents } from "../decoder";
 import * as fixtures from "./fixtures/events.json";
 
@@ -25,6 +25,45 @@ describe("Soroban XDR Decoder", () => {
     expect(result?.fromAddress).toBe(fixtures.alice);
     expect(result?.toAddress).toBe(fixtures.bob);
     expect(result?.amount).toBe("1000000000");
+  });
+
+  it("correctly parses a 4-topic SAC 'transfer' event, ignoring the asset topic (#364)", () => {
+    // CAP-67 SAC layout: [transfer, from, to, String(asset)], value i128.
+    // The fungible decoder must accept the trailing asset topic so the event
+    // the NFT predicate now releases actually lands as a TokenTransfer.
+    const raw = {
+      ...common,
+      topic: [
+        nativeToScVal("transfer", { type: "symbol" }),
+        Address.fromString(fixtures.alice).toScVal(),
+        Address.fromString(fixtures.bob).toScVal(),
+        nativeToScVal("native", { type: "string" }),
+      ],
+      value: nativeToScVal(250_0000000n, { type: "i128" }),
+    };
+
+    const result = parseEvent(raw);
+    expect(result).not.toBeNull();
+    expect(result?.eventType).toBe("transfer");
+    expect(result?.fromAddress).toBe(fixtures.alice);
+    expect(result?.toAddress).toBe(fixtures.bob);
+    expect(result?.amount).toBe("2500000000");
+  });
+
+  it("returns null for a 3-topic NFT transfer with the token id in the value", () => {
+    // The reverse layout: [transfer, from, to], value u32(token_id). A
+    // non-i128 value is not an amount, so the fungible decoder must not
+    // file the token id as one.
+    const raw = {
+      ...common,
+      topic: [
+        nativeToScVal("transfer", { type: "symbol" }),
+        Address.fromString(fixtures.alice).toScVal(),
+        Address.fromString(fixtures.bob).toScVal(),
+      ],
+      value: nativeToScVal(9, { type: "u32" }),
+    };
+    expect(parseEvent(raw)).toBeNull();
   });
 
   it("correctly parses a 'mint' event", () => {
