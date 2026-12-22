@@ -291,6 +291,7 @@ async function main() {
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
   let stopOhlcRefreshWorker: (() => void) | undefined;
+  let stopWebhookWorker: (() => void) | undefined;
   // Declared before the shutdown handler, not where it is started further
   // down: a signal that arrives in between would otherwise hit a variable that
   // does not exist yet, and the handler would throw instead of shutting down.
@@ -298,6 +299,7 @@ async function main() {
   let pruneJob: PruneJobHandle | undefined;
   const shutdown = async (signal: string) => {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
+    stopWebhookWorker?.();
     stopOhlcRefreshWorker?.();
     pushScheduler?.stop();
     pruneJob?.stop();
@@ -349,7 +351,7 @@ async function main() {
   }
 
   // ── Start webhook worker ───────────────────────────────────────────────────
-  startWebhookWorker();
+  stopWebhookWorker = startWebhookWorker();
 
   // ── Start partition retention scheduler ───────────────────────────────────
   startPartitionRetentionJob();

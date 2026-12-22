@@ -24,8 +24,13 @@ jest.mock("../db", () => ({
       delete:   jest.fn(),
     },
     webhookDelivery: {
-      findMany: jest.fn().mockResolvedValue([]),
-      count:    jest.fn().mockResolvedValue(0),
+      create:     jest.fn(),
+      findMany:   jest.fn().mockResolvedValue([]),
+      findUnique: jest.fn(),
+      update:     jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+      count:      jest.fn().mockResolvedValue(0),
     },
     $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
     $queryRaw: jest.fn().mockResolvedValue([{ "?column?": 1 }]),
@@ -245,5 +250,205 @@ describe("GET /webhooks/:id/deliveries", () => {
 
     const res = await supertest(app).get("/webhooks/999/deliveries");
     expect(res.status).toBe(404);
+  });
+});
+
+// ─── Retry sweep, claiming, concurrency, pruning & lifecycle ──────────────────
+describe("webhook worker reliability", () => {
+  const realWebhooks = jest.requireActual("../workers/webhooks") as typeof import("../workers/webhooks");
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200 }) as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    jest.useRealTimers();
+  });
+
+  const makeDelivery = (overrides: Record<string, unknown> = {}) => ({
+    id: 42,
+    subscriptionId: 1,
+    eventId: "0001-0001",
+    payload: { id: "0001-0001", amount: "1000" },
+    status: "pending",
+    attempts: 0,
+    nextRetryAt: new Date("2025-01-01T00:00:00Z"),
+    createdAt: new Date("2025-01-01T00:00:00Z"),
+    updatedAt: new Date("2025-01-01T00:00:00Z"),
+    subscription: {
+      id: 1,
+      url: "https://example.com/hook",
+      secret: "test-secret",
+      active: true,
+    },
+    ...overrides,
+  });
+
+  it("picks up a stranded attempts=0 delivery after the grace time", async () => {
+    const now = new Date("2025-01-01T00:02:00Z");
+    const stranded = makeDelivery({
+      id: 101,
+      attempts: 0,
+      createdAt: new Date(now.getTime() - realWebhooks.FIRST_ATTEMPT_GRACE_MS - 1000),
+      nextRetryAt: new Date(now.getTime() - realWebhooks.FIRST_ATTEMPT_GRACE_MS - 1000),
+    });
+
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce([stranded]);
+    prisma.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.webhookDelivery.findUnique.mockResolvedValueOnce(stranded);
+    prisma.webhookDelivery.update.mockResolvedValueOnce({ ...stranded, status: "success", attempts: 1 });
+
+    await realWebhooks.runRetrySweep(now);
+
+    const findManyArg = prisma.webhookDelivery.findMany.mock.calls[0][0];
+    expect(findManyArg.where).toEqual({
+      status: "pending",
+      nextRetryAt: { lte: now },
+      OR: [
+        { attempts: { gt: 0 } },
+        {
+          attempts: 0,
+          createdAt: { lte: new Date(now.getTime() - realWebhooks.FIRST_ATTEMPT_GRACE_MS) },
+        },
+      ],
+    });
+
+    expect(prisma.webhookDelivery.updateMany).toHaveBeenCalledTimes(1);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const [url, init] = (global.fetch as jest.Mock).mock.calls[0];
+    expect(url).toBe("https://example.com/hook");
+    expect(init.method).toBe("POST");
+    const expectedBody = JSON.stringify(stranded.payload);
+    expect(init.body).toBe(expectedBody);
+    expect(init.headers["Content-Type"]).toBe("application/json");
+    expect(init.headers["X-Wraith-Delivery"]).toBe("101");
+    expect(init.headers["X-Wraith-Signature"]).toBe(signPayload("test-secret", expectedBody));
+  });
+
+  it("does not query fresh attempts=0 rows inside the grace time", async () => {
+    const now = new Date("2025-01-01T00:00:30Z");
+    const expectedCutoff = new Date(now.getTime() - realWebhooks.FIRST_ATTEMPT_GRACE_MS);
+
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce([]);
+    await realWebhooks.runRetrySweep(now);
+
+    const findManyArg = prisma.webhookDelivery.findMany.mock.calls[0][0];
+    expect(findManyArg.where.OR[1]).toEqual({
+      attempts: 0,
+      createdAt: { lte: expectedCutoff },
+    });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  it("sends a given delivery only once when two sweeps run concurrently", async () => {
+    const now = new Date("2025-01-01T00:05:00Z");
+    const dueRow = makeDelivery({ id: 202, attempts: 1 });
+
+    prisma.webhookDelivery.findMany.mockResolvedValue([dueRow]);
+
+    let claimed = false;
+    prisma.webhookDelivery.updateMany.mockImplementation(async () => {
+      if (!claimed) {
+        claimed = true;
+        return { count: 1 };
+      }
+      return { count: 0 };
+    });
+
+    prisma.webhookDelivery.findUnique.mockResolvedValue(dueRow);
+    prisma.webhookDelivery.update.mockResolvedValue({ ...dueRow, status: "success", attempts: 2 });
+
+    await Promise.all([
+      realWebhooks.runRetrySweep(now),
+      realWebhooks.runRetrySweep(now),
+    ]);
+
+    expect(prisma.webhookDelivery.updateMany).toHaveBeenCalledTimes(2);
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("limits concurrent delivery attempts during a sweep", async () => {
+    const now = new Date("2025-01-01T00:05:00Z");
+    const total = realWebhooks.RETRY_CONCURRENCY * 3;
+    const rows = Array.from({ length: total }, (_, i) =>
+      makeDelivery({ id: 300 + i, attempts: 1 })
+    );
+
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce(rows);
+    prisma.webhookDelivery.updateMany.mockResolvedValue({ count: 1 });
+    prisma.webhookDelivery.findUnique.mockImplementation(async ({ where }: { where: { id: number } }) =>
+      rows.find((r) => r.id === where.id)
+    );
+    prisma.webhookDelivery.update.mockResolvedValue({});
+
+    let inFlight = 0;
+    let maxInFlight = 0;
+    global.fetch = jest.fn().mockImplementation(async () => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      await new Promise((r) => setTimeout(r, 5));
+      inFlight--;
+      return { ok: true, status: 200 };
+    }) as unknown as typeof fetch;
+
+    await realWebhooks.runRetrySweep(now);
+
+    expect(global.fetch).toHaveBeenCalledTimes(total);
+    expect(maxInFlight).toBeLessThanOrEqual(realWebhooks.RETRY_CONCURRENCY);
+    expect(maxInFlight).toBeGreaterThan(1);
+  });
+
+  it("preserves backoff timing on failed retry attempts", async () => {
+    const now = new Date("2025-01-01T00:05:00Z");
+    const row = makeDelivery({ id: 404, attempts: 1 });
+
+    prisma.webhookDelivery.findMany.mockResolvedValueOnce([row]);
+    prisma.webhookDelivery.updateMany.mockResolvedValueOnce({ count: 1 });
+    prisma.webhookDelivery.findUnique.mockResolvedValueOnce(row);
+    prisma.webhookDelivery.update.mockResolvedValueOnce({});
+    global.fetch = jest.fn().mockResolvedValueOnce({ ok: false, status: 500 }) as unknown as typeof fetch;
+
+    await realWebhooks.runRetrySweep(now);
+
+    const updateCall = prisma.webhookDelivery.update.mock.calls[0][0];
+    expect(updateCall.data.status).toBe("pending");
+    expect(updateCall.data.attempts).toBe(2);
+    expect(updateCall.data.nextRetryAt).toBeInstanceOf(Date);
+    const delayMs = updateCall.data.nextRetryAt.getTime() - Date.now();
+    expect(delayMs).toBeGreaterThan(295_000);
+    expect(delayMs).toBeLessThanOrEqual(305_000);
+  });
+
+  it("prunes old finished deliveries and never deletes pending ones", async () => {
+    const now = new Date("2025-02-01T00:00:00Z");
+    prisma.webhookDelivery.deleteMany.mockResolvedValueOnce({ count: 7 });
+
+    const deleted = await realWebhooks.pruneOldDeliveries(now);
+
+    expect(deleted).toBe(7);
+    const expectedCutoff = new Date(
+      now.getTime() - realWebhooks.DELIVERY_RETENTION_DAYS * 24 * 60 * 60 * 1000
+    );
+    expect(prisma.webhookDelivery.deleteMany).toHaveBeenCalledWith({
+      where: {
+        status: { in: ["success", "failed"] },
+        updatedAt: { lt: expectedCutoff },
+      },
+    });
+  });
+
+  it("can be stopped cleanly and unrefs its timers", () => {
+    jest.useFakeTimers();
+    const stop = realWebhooks.startWebhookWorker();
+    expect(typeof stop).toBe("function");
+
+    stop();
+
+    jest.advanceTimersByTime(realWebhooks.RETRY_POLL_MS * 5);
+    expect(prisma.webhookDelivery.findMany).not.toHaveBeenCalled();
+    expect(prisma.webhookDelivery.deleteMany).not.toHaveBeenCalled();
   });
 });
