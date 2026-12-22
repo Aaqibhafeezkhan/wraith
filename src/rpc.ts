@@ -70,10 +70,26 @@ export function redactRpcUrls(text: string): string {
   return text.replace(/https?:\/\/[^\s"'<>]+/gi, "[rpc-url-redacted]");
 }
 
-/** Redact URLs from an error's message in place; returns the same error. */
+/**
+ * Clean an error in place so that the whole object is safe to log; returns the
+ * same error. URLs are redacted from its message and stack, and the fields an
+ * HTTP client attaches, which repeat the full request URL, are removed.
+ */
 function sanitizeError<T>(err: T): T {
   if (err instanceof Error) {
-    err.message = redactRpcUrls(err.message);
+    for (const key of ["message", "stack"] as const) {
+      const text = err[key];
+      if (typeof text !== "string") continue;
+      Object.defineProperty(err, key, {
+        value: redactRpcUrls(text),
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    }
+    for (const key of ["config", "request", "response", "cause"]) {
+      Reflect.deleteProperty(err, key);
+    }
   }
   return err;
 }

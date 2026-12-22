@@ -1,5 +1,6 @@
 import http from "node:http";
 import type { AddressInfo } from "node:net";
+import { inspect } from "node:util";
 
 // checkRpcHealth lives in api/middleware, which imports db/indexer for the
 // stale-read middleware. Mock those two so this suite exercises the real RPC
@@ -15,6 +16,7 @@ import { checkRpcHealth, clearRpcHealthCache } from "../api/middleware";
 import {
   getLatestLedger,
   withRetry,
+  fetchEvents,
   fetchEventsSafe,
   validateNetworkConfig,
   _resetRpcClients,
@@ -57,7 +59,7 @@ describe("RPC health check transport cases (#323)", () => {
   const emittedText = (): string =>
     [...warnSpy.mock.calls, ...errorSpy.mock.calls]
       .flat()
-      .map((arg) => (arg instanceof Error ? arg.message : String(arg)))
+      .map((arg) => (typeof arg === "string" ? arg : inspect(arg, { depth: 6 })))
       .join("\n");
 
   const expectNoCredentialLeak = (extra = "") => {
@@ -188,6 +190,16 @@ describe("RPC health check transport cases (#323)", () => {
     expect(metricsText).toMatch(/rpc_errors_total\{outcome="retry"\}\s+2/);
     expect(metricsText).toMatch(/rpc_errors_total\{outcome="exhausted"\}\s+1/);
     expectNoCredentialLeak((err as Error).message);
+  });
+
+  it("a failed getEvents carries no credential, even when the whole error is logged", async () => {
+    handler = respond(503, JSON.stringify({ error: "down" }));
+    const err = await fetchEvents(100, [], 10, "testnet").catch((e: Error) => e);
+    expect(err).toBeInstanceOf(Error);
+    // The poll loop and the backfill log the error object itself.
+    console.error("[indexer] Unhandled error in poll loop:", err);
+    expect(emittedText()).toContain("Unhandled error in poll loop");
+    expectNoCredentialLeak((err as Error).stack);
   });
 
   it("withRetry redacts a credentialed RPC URL embedded in the error message", async () => {
