@@ -4,7 +4,7 @@ All notable changes to Wraith are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## Unreleased
 
 ### Added
 - CI pipeline (`.github/workflows/ci.yml`) running Prisma generate, typecheck, and build on every PR
@@ -32,7 +32,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
   - **Breaking for browser clients.** A deployment with no `CORS_ALLOWED_ORIGINS` set lets no browser origin call those surfaces; add your web wallet's origin to it. Requests with no `Origin` header are unaffected, so the mobile app, server-to-server callers and `curl` keep working as they did.
   - `POST /webhooks/linq` is the payout provider's callback: it gets no CORS headers, and it is never refused by the origin policy, so a payment rail cannot stop working because the list changed.
 
-## [1.1.0] — PR #6
+## 1.1.0 — [PR #6](https://github.com/gloam-labs/wraith/pull/6)
 
 ### Added
 - Combined transfers endpoint: `GET /transfers/address/:address?direction=incoming|outgoing|both`
@@ -41,7 +41,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `eventType` query filter
 - `GET /summary/:address` aggregated transfer summary
 
-## [1.0.0] — Initial release
+## 1.0.0 — Initial release
 
 ### Added
 - Express REST API with `/transfers/incoming/:address` and `/transfers/outgoing/:address`
@@ -50,7 +50,3 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Prisma schema for events and transfers
 - Dockerfile + docker-compose
 - Deployed on Render at https://wraith-0jo1.onrender.com
-
-[Unreleased]: https://github.com/Miracle656/wraith/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/Miracle656/wraith/releases/tag/v1.1.0
-[1.0.0]: https://github.com/Miracle656/wraith/releases/tag/v1.0.0

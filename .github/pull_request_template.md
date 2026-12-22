@@ -12,7 +12,7 @@
 - [ ] CI / tooling
 
 ## Checklist
-- [ ] I have read [CONTRIBUTING.md](../CONTRIBUTING.md)
+- [ ] I have read [CONTRIBUTING.md](https://github.com/gloam-labs/wraith/blob/main/CONTRIBUTING.md)
 - [ ] `npx tsc --noEmit` passes
 - [ ] `npm run build` passes
 - [ ] I added / updated tests where relevant
