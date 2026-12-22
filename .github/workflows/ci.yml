@@ -21,6 +21,7 @@ jobs:
       - name: Verify lockfile unchanged
         run: git diff --exit-code package-lock.json
       - run: npx prisma generate
+      - run: npm run db:check
       - run: npm run typecheck
       - run: npx tsc --noEmit
       - run: npm run build

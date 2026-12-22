@@ -8,13 +8,14 @@
   },
   "scripts": {
     "dev": "ts-node-dev --respawn --transpile-only src/index.ts",
-    "build": "tsc",
+    "build": "node scripts/ensure-prisma-client.js && tsc",
     "start": "node dist/index.js",
-    "test": "jest --runInBand",
-    "test:coverage": "jest --runInBand --coverage",
+    "test": "node scripts/ensure-prisma-client.js && jest --runInBand",
+    "test:coverage": "node scripts/ensure-prisma-client.js && jest --runInBand --coverage",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:watch": "jest --watch",
     "test:chaos": "jest --runInBand --testPathPatterns=tests/chaos --testTimeout=300000 --config=jest.chaos.config.js",
+    "db:check": "node scripts/ensure-prisma-client.js --check",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev",
     "db:push": "prisma db push",
@@ -26,7 +27,7 @@
     "backfill:summaries": "ts-node scripts/backfill-account-summaries.ts",
     "backfill": "ts-node src/cli.ts backfill",
     "bench": "ts-node --project bench/tsconfig.json bench/insert.bench.ts",
-    "typecheck": "tsc --noEmit -p tsconfig.test.json"
+    "typecheck": "node scripts/ensure-prisma-client.js && tsc --noEmit -p tsconfig.test.json"
   },
   "jest": {
     "preset": "ts-jest",
