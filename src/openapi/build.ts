@@ -120,6 +120,23 @@ registry.registerPath({
 
 registry.registerPath({
   method: "get",
+  path: "/ngn/availability",
+  summary: "Are the naira rails enabled on this deployment and network",
+  description:
+    "Answers the availability gate for the `/ngn` surface without calling Linq or spending the shared rate allowance. Matches `GET /offramp/availability`.",
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: offrampAvailabilityResponseSchema } },
+    },
+    400: { description: "Bad Request (invalid_network / network_not_enabled / mainnet_only)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    500: { description: "Internal Server Error (code: internal_error)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    503: { description: "Naira rails not configured on this deployment", content: { "application/json": { schema: railErrorResponseSchema } } },
+  },
+});
+
+registry.registerPath({
+  method: "get",
   path: "/ngn/customers/status",
   summary: "Is this customer reference verified?",
   description:
