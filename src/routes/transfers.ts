@@ -47,6 +47,7 @@ const EXPORT_PAGE_SIZE = 200;
 
 /** Write one chunk, waiting for drain so a slow client cannot buffer the file. */
 async function writeChunk(res: Response, chunk: string): Promise<void> {
+  if (res.destroyed) return;
   if (!res.write(chunk)) {
     await new Promise<void>((resolve) => {
       const done = () => {
@@ -373,7 +374,7 @@ export function createTransfersRouter(): Router {
 
         let written = 0;
         let cursor: string | undefined = undefined;
-        while (written < EXPORT_ROW_LIMIT) {
+        while (written < EXPORT_ROW_LIMIT && !res.destroyed) {
           const page = await queryPage(
             cursor,
             Math.min(EXPORT_PAGE_SIZE, EXPORT_ROW_LIMIT - written),
@@ -414,11 +415,11 @@ export function createTransfersRouter(): Router {
 
         res.end();
       } catch (err) {
-        // A failure mid-stream has already sent headers and part of the
-        // file; there is no error response left to give, so close the
-        // truncated download rather than handing Express a sent response.
+        // Headers and part of the file are already sent. Break the connection,
+        // so the client sees a failed download and not a shorter file that
+        // looks complete.
         if (res.headersSent) {
-          res.end();
+          res.destroy();
         } else {
           next(err);
         }
