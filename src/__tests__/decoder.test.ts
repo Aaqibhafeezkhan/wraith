@@ -233,7 +233,7 @@ describe("CAP-67 event layouts (#365)", () => {
     const malformedCount = async () => {
       const metric = await eventsSkippedTotal.get();
       return metric.values
-        .filter((v) => v.labels.reason === "malformed")
+        .filter((v) => "reason" in v.labels && v.labels.reason === "malformed")
         .reduce((sum, v) => sum + v.value, 0);
     };
     const before = await malformedCount();
