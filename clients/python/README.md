@@ -123,7 +123,7 @@ long-lived PyPI API token is stored in the repository or GitHub secrets).
 
 ### Cutting a release
 
-1. Configure `Miracle656/wraith` as a Trusted Publisher on PyPI for the
+1. Configure `gloam-labs/wraith` as a Trusted Publisher on PyPI for the
    `wraith-py` project using workflow `publish-python-sdk.yml` and environment
    `pypi` (one-time maintainer setup).
 2. Ensure `version` in `clients/python/pyproject.toml` and `__version__` in

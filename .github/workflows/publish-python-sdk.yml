@@ -10,6 +10,9 @@ on:
       - '.github/workflows/publish-python-sdk.yml'
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 defaults:
   run:
     working-directory: clients/python
@@ -17,7 +20,7 @@ defaults:
 jobs:
   test:
     name: Test wraith-py (Python ${{ matrix.python-version }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # ubuntu-latest no longer has Python 3.9
     strategy:
       fail-fast: false
       matrix:
