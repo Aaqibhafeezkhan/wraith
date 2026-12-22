@@ -677,12 +677,6 @@ export const telegramAlertsTotal = new Counter({
   registers: [registry],
 });
 
-/**
- * The highest ledger the indexer has committed, per network.
- *
- * A gauge, not a counter: it is a position, and comparing it against the chain
- * tip is how lag is measured.
- */
 export type IndexerNetworkState = "running" | "never_started" | "stalled";
 export const INDEXER_NETWORK_STATES: IndexerNetworkState[] = ["running", "never_started", "stalled"];
 
@@ -705,6 +699,12 @@ export function setIndexerNetworkState(network: Network, state: IndexerNetworkSt
   }
 }
 
+/**
+ * The highest ledger the indexer has committed, per network.
+ *
+ * A gauge, not a counter: it is a position, and comparing it against the chain
+ * tip is how lag is measured.
+ */
 export const lastIndexedLedger = new Gauge({
   name: "last_indexed_ledger",
   help: "Highest ledger sequence committed by the indexer, per network",

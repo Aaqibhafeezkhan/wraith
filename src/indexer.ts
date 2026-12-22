@@ -674,10 +674,12 @@ export async function startIndexer(network?: Network): Promise<void> {
   // Fail fast if RPC is not configured — surfaces env errors before any DB work
   validateNetworkConfig([net]);
 
+  const previous = loops.get(net);
   const loop = createLoopState(net);
+  if (previous) loop.lastProgressAt = previous.lastProgressAt; // a restart is not progress
   loops.set(net, loop);
   unstartedNetworks.delete(net);
-  setIndexerNetworkState(net, "running");
+  getIndexerNetworkState(net);
 
   // Warm the token metadata cache from the database so the first batch does
   // not pay an RPC round-trip per contract it has already seen before.
@@ -742,10 +744,10 @@ export async function startIndexer(network?: Network): Promise<void> {
   while (loops.get(net) === loop && !loop.stopped) {
     try {
       const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
-      loop.lastProgressAt = Date.now();
       const target = tip - TIP_LAG;
 
       if (currentLedger >= target) {
+        loop.lastProgressAt = Date.now();
         // We're caught up — wait one poll interval
         await sleep(POLL_INTERVAL_MS);
         continue;
