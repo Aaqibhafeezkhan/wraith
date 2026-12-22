@@ -1015,10 +1015,9 @@ curl "http://localhost:3000/accounts/<G-address>/balance?network=mainnet"
 }
 ```
 
-Under JSON:API this route is transformed as a single `account-summary`
-resource with an empty `id`, because the transform keys on `/accounts/` and the
-balance body has no top-level `id` or `contractId`. That mismatch is tracked in
-issue #397; this documents what the code does today.
+Under JSON:API this route is a collection of `account-balance` resources, one
+per token with the `contractId` as the resource `id`; `address`, `network`,
+`derivedFromLedger`, and `note` move to `meta`.
 
 ***
 
@@ -1516,7 +1515,7 @@ Responses are transformed to the JSON:API document structure:
 
 - **Collection endpoints** return an array in the `data` member with pagination metadata in `meta`
 - **Single resource endpoints** return a single resource object in `data`
-- **Error responses** return an array in the `errors` member with `title` and `detail` fields
+- **Error responses** return an array in the `errors` member with `status`, `title`, and `detail` fields, plus the plain body's machine-readable `code` (for example `rate_out_of_date`) when it carries one
 - **Dates** are serialized as ISO 8601 strings
 - **BigInt values** are converted to strings
 
@@ -1589,7 +1588,7 @@ curl -H "Accept: application/vnd.api+json" http://localhost:3000/summary/GAAAAAA
 | `GET /transfers/tx/:txHash` | `transfer` |
 | `GET /summary/:address` | `token-summary` |
 | `GET /accounts/:address/summary` | `account-summary` |
-| `GET /accounts/:address/balance` | `account-summary` |
+| `GET /accounts/:address/balance` | `account-balance` |
 | `GET /accounts/:address/transfers` | `transfer` |
 | `GET /assets/popular` | `popular-asset` |
 | `GET /nfts/transfers` | `nft-transfer` |
@@ -1598,13 +1597,14 @@ curl -H "Accept: application/vnd.api+json" http://localhost:3000/summary/GAAAAAA
 | `GET /healthz` | `health` |
 | `GET /readyz` | `readiness` |
 
-`GET /accounts/:address/balance` is transformed as a single `account-summary`
-resource, even though its body is a balance list rather than a summary. That is
-what `determineResourceType` in `src/middleware/jsonapi.ts` does today: it
-matches any path containing `/accounts/` as `account-summary`, and the balance
-body has no top-level `id` or `contractId`, so the JSON:API resource `id` is an
-empty string. Open issue #397 tracks the mismatch; this section documents the
-current behaviour rather than changing it.
+The resource type comes from the route first and the body shape second, so
+routes whose plain bodies share a shape still label their resources correctly:
+`GET /accounts/:address/summary` answers an `assets` list like
+`GET /assets/popular`, but its resources are `account-summary` (with `address`
+in `meta`), not `popular-asset`. Likewise `GET /accounts/:address/balance` is
+a collection of `account-balance` resources, one per token with the
+`contractId` as the resource `id`, and `address`, `network`,
+`derivedFromLedger`, and `note` in `meta`.
 
 `GET /metrics` is not a JSON:API resource — it serves Prometheus text format.
 
