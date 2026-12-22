@@ -1120,6 +1120,395 @@ export const ngnDataBundlesResponseSchema = z.object({
   bundles: z.array(ngnDataBundleSchema),
 });
 
+// ─── /ngn/* — the naira rails (#291) ────────────────────────────────────────
+//
+// The seven routes below were the last entries in `KNOWN_UNDOCUMENTED`.
+// Shapes are the handlers' own (`src/api/ngn.ts`) over the provider types in
+// `src/linq/onramp.ts` and `src/linq/bills.ts`; docs/ngn-rails.md is the
+// prose version of the same contract.
+//
+// Personal data: several request fields carry it (a name, an email, a phone
+// number, a NIN, a meter number) and two response fields do (the bank
+// account to pay into and its account name). Every such field says so in its
+// description, and no example value resembles a real one — placeholders are
+// angle-bracketed or on a reserved domain, never digit strings a reader
+// could mistake for (or copy as) a real identifier.
+
+const ngnCustomerRefSchema = z.string().openapi({
+  description:
+    "Our identifier for the person, stable for the life of their install. " +
+    "Derived from the wallet address, never a provider id.",
+  example: "veil_a1b2c3d4e5f6",
+});
+
+/** A positive amount as a JSON number or a plain decimal string (`parseAmount`). */
+const ngnAmountSchema = (description: string) =>
+  z
+    .union([z.number().positive(), z.string().regex(/^\d+(\.\d+)?$/)])
+    .openapi({ description: `${description} A JSON number or a plain decimal string.` });
+
+/** A classic `G…` account — the provider pays by classic operation, never to a contract. */
+const ngnClassicAddressSchema = (description: string) =>
+  z
+    .string()
+    .regex(/^G[A-Z2-7]{55}$/)
+    .openapi({
+      description:
+        `${description} A classic Stellar account address (\`G…\`), not the ` +
+        "smart-wallet contract (`C…`): the provider pays by classic operation, " +
+        "which cannot name a contract as its destination.",
+    });
+
+const ngnRateSchema = z.number().positive().openapi({
+  description:
+    "Naira per one unit of the coin, as quoted by `GET /ngn/onramp/rate` " +
+    "immediately before ordering — not naira per dollar. An order whose rate " +
+    "sits more than 15% from the current quote is refused with " +
+    "`rate_out_of_date`; fetch the rate again rather than retrying with this one.",
+  example: 290,
+});
+
+export const ngnProvisionCustomerBodySchema = z
+  .object({
+    customerRef: ngnCustomerRefSchema,
+    firstName: z.string().openapi({
+      description: "The customer's first name. Personal data.",
+      example: "Example",
+    }),
+    lastName: z.string().openapi({
+      description: "The customer's last name. Personal data.",
+      example: "Person",
+    }),
+    email: z.string().openapi({
+      description:
+        "The customer's email address, forwarded to the provider as this " +
+        "customer's email of record. Personal data.",
+      example: "person@example.invalid",
+    }),
+    phone: z.string().openapi({
+      description: "The customer's phone number. Personal data; no example is given for it.",
+    }),
+  })
+  .passthrough();
+
+export const ngnProvisionCustomerResponseSchema = z.object({
+  customerRef: z.string().openapi({
+    description:
+      "The reference to use from now on. Persist this value and stop using " +
+      "the one sent if they differ — see `reusedExistingRef`.",
+    example: "veil_a1b2c3d4e5f6",
+  }),
+  verified: z.boolean().openapi({
+    description: "Whether this customer has passed identity verification.",
+  }),
+  created: z.boolean().openapi({
+    description:
+      "False when the customer already existed when the provider answered: " +
+      "provisioning is keyed on `customerRef` alone and is safe to repeat, " +
+      "but a repeat keeps the first details rather than updating them.",
+  }),
+  reusedExistingRef: z.boolean().optional().openapi({
+    description:
+      "Present and true only when the email was already registered under a " +
+      "different reference, which `customerRef` now names. The caller must " +
+      "persist that reference: every later KYC and order under the sent one " +
+      "would be refused.",
+  }),
+});
+
+export const ngnCustomerKycBodySchema = z
+  .object({
+    customerRef: ngnCustomerRefSchema,
+    nin: z
+      .string()
+      .regex(/^\d{11}$/)
+      .openapi({
+        description:
+          "The customer's National Identification Number: exactly 11 digits. " +
+          "Personal data under Nigeria's NDPA. It is handed straight to the " +
+          "provider and is never stored, never logged and never returned; no " +
+          "example value is given for it. A NIN verifies once, ever, against " +
+          "one customer reference.",
+      }),
+  })
+  .passthrough();
+
+export const ngnCustomerKycResponseSchema = z.object({
+  customerRef: ngnCustomerRefSchema,
+  verified: z.boolean().openapi({
+    description: "Whether the customer is verified after this submission.",
+  }),
+  status: z.string().openapi({
+    description: "The provider's verification status word, e.g. `verified`.",
+    example: "verified",
+  }),
+});
+
+export const ngnOnrampRateQuerySchema = z
+  .object({
+    coin: z.enum(["xlm", "usdc"]).openapi({
+      description:
+        "Asset to price. Required: there is no default, because a caller that " +
+        "forgot the coin would otherwise be handed a plausible rate in the " +
+        "wrong unit. `xlm` is quoted from the provider's buy side; `usdc` " +
+        "from the sell side, because the only thing USDC buys on these routes " +
+        "is a bill — see docs/ngn-rails.md.",
+      example: "xlm",
+    }),
+  })
+  .passthrough();
+
+export const ngnOnrampRateResponseSchema = z.object({
+  coin: z.enum(["xlm", "usdc"]).openapi({
+    description: "The asset `rate` is quoted per unit of.",
+    example: "xlm",
+  }),
+  rate: z.number().openapi({
+    description:
+      "Naira per one unit of `coin`, not naira per dollar. Fetch it " +
+      "immediately before creating an order and pass that value through; " +
+      "never reuse one.",
+    example: 290,
+  }),
+});
+
+export const ngnOnrampOrderBodySchema = z
+  .object({
+    customerRef: ngnCustomerRefSchema,
+    amountStableCoin: ngnAmountSchema(
+      "How much of `coin` the customer receives. Despite the name, for an " +
+        "`xlm` order this is an amount of XLM.",
+    ),
+    walletAddress: ngnClassicAddressSchema("The Stellar address the crypto is delivered to."),
+    rate: ngnRateSchema,
+    coin: z.enum(["xlm"]).openapi({
+      description:
+        "Asset to buy. XLM only for now: the provider holds no USDC liquidity " +
+        "to deliver, so `usdc` is refused with `coin_not_available` rather " +
+        "than taking naira for an order that cannot be filled. Quoting " +
+        "`usdc` on the rate route still works.",
+      example: "xlm",
+    }),
+  })
+  .passthrough();
+
+export const ngnOnrampOrderResponseSchema = z.object({
+  orderId: z.string().openapi({
+    description:
+      "The provider's order id. Needed, with `customerRef`, to read status.",
+    example: "00000000-0000-4000-8000-000000000000",
+  }),
+  customerRef: ngnCustomerRefSchema,
+  accountNumber: z.string().openapi({
+    description:
+      "The Nigerian bank account the customer pays naira into. Bank " +
+      "details are personal data; no example is given for it.",
+  }),
+  bankName: z.string().openapi({
+    description: "The bank holding `accountNumber`.",
+    example: "Example Bank",
+  }),
+  accountName: z.string().openapi({
+    description:
+      "The name on the bank account to pay into. Personal data; no example " +
+      "is given for it.",
+  }),
+  amountNgn: z.number().openapi({
+    description: "Naira to transfer into the bank account.",
+    example: 1000,
+  }),
+  amountStableCoin: z.number().openapi({
+    description: "Amount of the coin delivered once the deposit confirms.",
+    example: 3.4,
+  }),
+  fee: z.number().openapi({ description: "The provider's fee, in naira." }),
+  expiresAt: z.string().openapi({
+    description:
+      "ISO-8601 time after which the order is dead and the customer must " +
+      "start again. Show bank details with a countdown to this, never without.",
+    example: "2026-01-01T00:00:00.000Z",
+  }),
+  status: z.string().openapi({
+    description: "The provider's status word for the order, e.g. `initiated`.",
+    example: "initiated",
+  }),
+});
+
+export const ngnOrderParamsSchema = z
+  .object({
+    orderId: z.string().openapi({
+      description:
+        "The provider's order id, as returned when the order was created. " +
+        "On its own it reads nothing: `customerRef` must also match, and " +
+        "another customer's order answers the same 404 as one that does not exist.",
+      example: "00000000-0000-4000-8000-000000000000",
+    }),
+  })
+  .passthrough();
+
+export const ngnOrderStatusQuerySchema = z
+  .object({
+    customerRef: ngnCustomerRefSchema,
+  })
+  .passthrough();
+
+export const ngnOnrampOrderStatusResponseSchema = z.object({
+  orderId: z.string().openapi({ example: "00000000-0000-4000-8000-000000000000" }),
+  customerRef: ngnCustomerRefSchema,
+  status: z.string().openapi({
+    description: "The provider's status word for the order, e.g. `initiated`, `settled`, `failed`.",
+    example: "initiated",
+  }),
+  amount: z.number().openapi({
+    description: "Amount of the coin this order delivers.",
+    example: 3.4,
+  }),
+  amountNgn: z.number().openapi({ description: "Naira amount of the order.", example: 1000 }),
+  bankName: z.string().optional().openapi({
+    description:
+      "The bank holding the account to pay into. Live answers only: absent " +
+      "from a stale answer (see `stale`), which never invents bank details.",
+    example: "Example Bank",
+  }),
+  accountNumber: z.string().optional().openapi({
+    description:
+      "The bank account to pay naira into. Bank details are personal data, " +
+      "so no example is given. Live answers only: absent when `stale` is true.",
+  }),
+  accountName: z.string().optional().openapi({
+    description:
+      "The name on the bank account. Personal data, so no example is given. " +
+      "Live answers only: absent when `stale` is true.",
+  }),
+  providerStatus: z.string().optional().openapi({
+    description:
+      "The recorded provider status word. Present on a stale answer, where " +
+      "it equals `status`.",
+    example: "initiated",
+  }),
+  stale: z.literal(true).optional().openapi({
+    description:
+      "Present and true only when the provider was unreachable and this is " +
+      "our last recorded status, not a live one. A client must not present " +
+      "it as current.",
+  }),
+  reason: z.string().optional().openapi({
+    description: "Why the answer is stale. Present only alongside `stale`.",
+    example: "Linq is unreachable; this is our last known status",
+  }),
+});
+
+export const ngnBillBodySchema = z
+  .object({
+    customerRef: ngnCustomerRefSchema,
+    billCategory: z.enum(["airtime", "data", "electricity", "cabletv", "betting"]).openapi({
+      description: "What is being bought.",
+      example: "airtime",
+    }),
+    provider: z.string().openapi({
+      description: "The biller, e.g. the network for airtime.",
+      example: "MTN",
+    }),
+    customerId: z.string().openapi({
+      description:
+        "Who the bill is for: a phone number for airtime and data, a meter " +
+        "number for electricity, an account or smartcard number for the " +
+        "rest. Personal data: it is passed straight to the provider and " +
+        "stored nowhere here, and no example value is given for it.",
+    }),
+    amountNgn: ngnAmountSchema("What the user is buying, in naira."),
+    amountStableCoin: ngnAmountSchema(
+      "What that costs in `coin` at `rate`. The deposit must be this amount: " +
+        "the provider settles at whatever actually arrives, so an " +
+        "underpayment is a smaller bill, not a failed order.",
+    ),
+    rate: ngnRateSchema,
+    coin: z.enum(["xlm", "usdc"]).openapi({
+      description: "Asset the bill is funded with, from the user's own wallet.",
+      example: "xlm",
+    }),
+    refundAddress: ngnClassicAddressSchema(
+      "Where the deposit is returned if the biller rejects the purchase after " +
+        "the user has already paid. An address the user controls — their own " +
+        "wallet, never ours.",
+    ),
+  })
+  .passthrough();
+
+export const ngnBillOrderResponseSchema = z.object({
+  id: z.string().openapi({
+    description:
+      "The provider's order id. Needed, with `customerRef`, to read status " +
+      "from `GET /ngn/bills/{orderId}`.",
+    example: "00000000-0000-4000-8000-000000000000",
+  }),
+  customerRef: ngnCustomerRefSchema,
+  wallet: z.string().openapi({
+    description:
+      "The Stellar address the user sends `amountStableCoin` of the coin to. " +
+      "Nothing is vended until that deposit arrives; creating the order only " +
+      "reserves it and locks the rate.",
+  }),
+  status: z.string().openapi({
+    description: "The provider's status word for the order, e.g. `initiated`.",
+    example: "initiated",
+  }),
+});
+
+export const ngnBillStatusResponseSchema = z.object({
+  orderId: z.string().openapi({ example: "00000000-0000-4000-8000-000000000000" }),
+  customerRef: ngnCustomerRefSchema,
+  status: z.string().openapi({
+    description:
+      "Client-facing status: the provider's word translated where clients " +
+      "need a terminal word they recognise (a provider `settled` arrives as " +
+      "`settled (completed)`). The raw provider word is in `providerStatus`.",
+    example: "initiated",
+  }),
+  providerStatus: z.string().optional().openapi({
+    description: "The provider's raw status word, before translation into `status`.",
+    example: "initiated",
+  }),
+  billCategory: z.string().optional().openapi({
+    description: "What was bought. Absent from a stale answer that never recorded it.",
+    example: "airtime",
+  }),
+  amountNgn: z.number().openapi({ description: "Naira amount of the bill.", example: 1000 }),
+  amountStableCoin: z.number().openapi({
+    description: "Amount of the coin the bill cost.",
+    example: 3.4,
+  }),
+  wallet: z.string().optional().openapi({
+    description:
+      "The deposit address the crypto was sent to. Live answers only: absent " +
+      "from a stale answer (see `stale`) — the address we record is the " +
+      "refund address, which is not sent under this name.",
+  }),
+  description: z.string().optional().openapi({
+    description: "The provider's description of the purchase. Live answers only.",
+  }),
+  created: z.string().optional().openapi({
+    description: "ISO-8601 creation time. Live answers only.",
+    example: "2026-01-01T00:00:00.000Z",
+  }),
+  updated: z.string().optional().openapi({
+    description:
+      "ISO-8601 time of the last status change; on a stale answer, when our " +
+      "record was last updated.",
+    example: "2026-01-01T00:00:00.000Z",
+  }),
+  stale: z.literal(true).optional().openapi({
+    description:
+      "Present and true only when the provider was unreachable and this is " +
+      "our last recorded status, not a live one. A client must not present " +
+      "it as current.",
+  }),
+  reason: z.string().optional().openapi({
+    description: "Why the answer is stale. Present only alongside `stale`.",
+    example: "Linq is unreachable; this is our last known status",
+  }),
+});
+
 // ─── /discord/* — the Veil Discord roles bot (internal) ─────────────────────
 
 export const discordLinkCodeParamsSchema = z.object({
