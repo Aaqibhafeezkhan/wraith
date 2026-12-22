@@ -135,6 +135,22 @@ jest.mock("../../indexer/host-fn-log", () => ({
       });
     }
   }),
+  upsertHostFnLogsReturning: jest.fn(async (rows: Row[], net: Network = "testnet") => {
+    const inserted: Row[] = [];
+    for (const r of rows) {
+      const key = `${net}:${String(r.eventId)}`;
+      if (mockStore.hostFn.has(key)) continue;
+      mockStore.hostFn.set(key, {
+        ...r,
+        network: net,
+        args: JSON.stringify(r.args),
+        result: JSON.stringify(r.result),
+        gasUsed: null,
+      });
+      inserted.push(r);
+    }
+    return inserted;
+  }),
 }));
 
 jest.mock("../../indexer/lp-shares", () => ({

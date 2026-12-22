@@ -29,7 +29,7 @@ import {
   upsertNftMetadata,
 } from "../db";
 import { emitTransfer, emitHostFnLog } from "../events";
-import { parseHostFnEvent, upsertHostFnLogs, type HostFnRecord } from "./host-fn-log";
+import { parseHostFnEvent, upsertHostFnLogsReturning, type HostFnRecord } from "./host-fn-log";
 import { tagSacTransfers } from "./sac-detect";
 import { parseLpShareEvents, upsertLpShareTransfers } from "./lp-shares";
 import { enrichNftMetadata } from "./nft-metadata";
@@ -138,13 +138,18 @@ export async function processEventBatch(
     console.warn(`[indexer/${net}] Dropped ${hostFnDropped} host-fn events (parse failure) in this batch`);
   }
   if (hostFnRecords.length > 0) {
-    const hostFnInserted = await upsertHostFnLogs(hostFnRecords, net).catch((err: unknown) => {
-      console.error(`[indexer/${net}] host-fn log error:`, err);
-      return 0;
-    });
-    transfersStoredTotal.inc({ network: net, type: "host_fn" }, hostFnInserted);
+    // Broadcast only newly stored rows (#367): replaying an overlapping
+    // ledger range must not re-emit hostfnlog:new for duplicates, and a
+    // failed store must not emit rows that were never persisted.
+    const hostFnInsertedRecords = await upsertHostFnLogsReturning(hostFnRecords, net).catch(
+      (err: unknown) => {
+        console.error(`[indexer/${net}] host-fn log error:`, err);
+        return [] as HostFnRecord[];
+      },
+    );
+    transfersStoredTotal.inc({ network: net, type: "host_fn" }, hostFnInsertedRecords.length);
     if (notifyLive) {
-      hostFnRecords.forEach((record) => emitHostFnLog(record, net));
+      hostFnInsertedRecords.forEach((record) => emitHostFnLog(record, net));
     }
   }
 
