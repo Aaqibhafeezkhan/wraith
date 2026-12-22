@@ -7,9 +7,13 @@ the safe demo/QA surface while mainnet handles real value.
 
 1. **Two deployments (recommended, no refactor).** Same image, one env set +
    one database per network. Sidesteps the in-process work entirely.
-2. **In-process dual-network.** One process indexes both networks. Requires the
-   issues below (network-aware storage, per-network RPC, per-network loops, a
-   network selector on the API).
+2. **In-process dual-network.** One process indexes both networks. This works
+   today: set `NETWORKS=testnet,mainnet`, and the process runs one indexer
+   loop per network, each with its own RPC client, cursor and watch list. The
+   API then serves both. A request picks its network with `?network=` or the
+   `X-Network` header; with neither, it reads the network named by
+   `STELLAR_NETWORK`. A network the process does not index is answered with a
+   400, not with an empty result.
 
 Either way the storage must be network-segregated. As of #159 it is: every
 model carries a `network` column, `eventId` is unique per `(network, eventId)`
@@ -27,7 +31,7 @@ behave exactly as before; #161 and #163 pass it explicitly.
 | `NETWORKS` | `testnet` | `testnet,mainnet` to index both in one process |
 | `STELLAR_NETWORK` | `testnet` | `mainnet` |
 | `SOROBAN_RPC_URL` | `https://soroban-testnet.stellar.org` | external provider endpoint (**secret — host env only**) |
-| `SAC_CONTRACT_IDS` | testnet SAC `CDLZFC3SY…` | mainnet XLM SAC `CAS3J7GY…` |
+| `SAC_CONTRACT_IDS` | when empty, the testnet native XLM SAC, `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC` | **no default**: name each contract to watch. The reason is in [`docs/DEPLOY_MAINNET.md`](DEPLOY_MAINNET.md#4-environment-variables-matrix) |
 | `DATABASE_URL` | testnet DB | **separate** mainnet DB |
 | `HORIZON_URL` | optional testnet | optional `https://horizon.stellar.org` |
 
@@ -51,20 +55,25 @@ shared name: `SOROBAN_RPC_URL_MAINNET`, `HORIZON_URL_MAINNET`,
 > mainnet loop connect to a testnet endpoint and write testnet ledgers tagged
 > `network='mainnet'`. Indexing mainnet requires `SOROBAN_RPC_URL_MAINNET`.
 
-## Ordered work (next Wave)
+## How it was built
 
-Dependencies: **#159 → #161** and #160 before #161.
+All eight pieces are finished, and every issue below is closed. They are listed
+in the order they depended on each other: #159 and #160 came before #161, and
+#163 needed all three.
 
-| # | Issue | Dep |
-|---|-------|-----|
-| ~~[#159](../../issues/159)~~ | ~~`network` column across all Prisma models~~ (done) | — |
-| ~~[#160](../../issues/160)~~ | ~~Per-network `getRpc(network)` factory~~ (done) | — |
-| ~~[#161](../../issues/161)~~ | ~~One indexer loop per network~~ (done) | #159, #160 |
-| [#162](../../issues/162) | Per-network SAC/NFT watch-lists | — |
-| [#163](../../issues/163) | `network` selector on REST/GraphQL/WS | #159–#161 |
-| [#164](../../issues/164) | Serve stale cached data instead of 503 | — |
-| ~~[#165](../../issues/165)~~ | ~~Nightly `pg_dump` backup + restore runbook~~ (done) | — |
-| [#166](../../issues/166) | Mainnet deploy guide | the rest |
+- [#159](https://github.com/gloam-labs/wraith/issues/159): a `network` column across all Prisma models.
+- [#160](https://github.com/gloam-labs/wraith/issues/160): a per-network `getRpc(network)` factory in place of the global RPC
+  client.
+- [#161](https://github.com/gloam-labs/wraith/issues/161): one indexer loop per network in `NETWORKS`.
+- [#162](https://github.com/gloam-labs/wraith/issues/162): per-network SAC and NFT watch lists (`SAC_CONTRACT_IDS_TESTNET`,
+  `SAC_CONTRACT_IDS_MAINNET`, and the same for `NFT_CONTRACT_IDS`).
+- [#163](https://github.com/gloam-labs/wraith/issues/163): the `network` selector on the API.
+- [#164](https://github.com/gloam-labs/wraith/issues/164): last-known cached data is served instead of a 503 when the RPC or
+  the indexer is unavailable.
+- [#165](https://github.com/gloam-labs/wraith/issues/165): the nightly `pg_dump` backup and the restore runbook,
+  [`docs/backup-restore.md`](backup-restore.md).
+- [#166](https://github.com/gloam-labs/wraith/issues/166): the mainnet deployment guide,
+  [`docs/DEPLOY_MAINNET.md`](DEPLOY_MAINNET.md).
 
 ## Ops (Render + UptimeRobot + external Postgres)
 
