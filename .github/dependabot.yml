@@ -7,3 +7,27 @@ updates:
     assignees:
       - "Miracle656"
     open-pull-requests-limit: 5
+
+  - package-ecosystem: "npm"
+    directory: "/cli"
+    schedule:
+      interval: "weekly"
+    assignees:
+      - "Miracle656"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    assignees:
+      - "Miracle656"
+    open-pull-requests-limit: 5
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    assignees:
+      - "Miracle656"
+    open-pull-requests-limit: 5
