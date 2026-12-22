@@ -1448,7 +1448,7 @@ Wraith resolves the RPC endpoint per network:
 
 ### Indexer Source Fallback
 
-With `HORIZON_EVENTS_FALLBACK=true` and a Horizon URL configured (`HORIZON_URL_<NETWORK>` or `HORIZON_URL`), the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again. A Horizon URL on its own does not enable the fallback: `HORIZON_URL_MAINNET` is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.
+With `HORIZON_EVENTS_FALLBACK=true` and a Horizon URL configured (`HORIZON_URL_<NETWORK>` or `HORIZON_URL`), the indexer reads from RPC and switches to Horizon after three failed calls of the same kind in a row. After a cool-down of 60 seconds it tries RPC again and goes back when it answers. The gauge `indexer_active_source{network, source}` shows which one is in use. A Horizon URL on its own does not enable the fallback: `HORIZON_URL_MAINNET` is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.
 
 ### Liquidity pools
 

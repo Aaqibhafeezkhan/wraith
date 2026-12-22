@@ -168,6 +168,26 @@ describe("Indexer source switcher", () => {
     expect(await switcher.getActiveSourceName()).toBe("horizon");
   });
 
+  it("switches when only the event fetch keeps failing", async () => {
+    // The poll loop reads the tip before every event fetch, so a healthy tip
+    // must not reset the count of failed event fetches.
+    mockGetLatestLedger.mockResolvedValue(100);
+    mockFetchEventsSafe.mockRejectedValue(new Error("events down"));
+
+    const switcher = createSourceSwitcherWithConfig({
+      horizonUrl,
+      fetchImpl: horizonFetch(999) as never,
+    });
+
+    for (let i = 0; i < SOURCE_FAILURES_BEFORE_FALLBACK; i++) {
+      expect(await switcher.getActiveSourceName()).toBe("rpc");
+      await switcher.getLatestLedger();
+      await expect(switcher.fetchEvents(100, 101, ["C1"], 50)).rejects.toThrow("events down");
+    }
+
+    expect(await switcher.getActiveSourceName()).toBe("horizon");
+  });
+
   it("tries the first source again after the cool-down and uses it when it answers", async () => {
     jest.useFakeTimers();
     jest.setSystemTime(1_000_000_000_000);

@@ -10,6 +10,7 @@ export type SourceSwitcherConfig = {
   horizonUrl?: string;
   horizonEventsPath?: string;
   fetchImpl: FetchLike;
+  /** Which chain this switcher reads. Defaults to the configured network. */
   network?: Network;
   onActiveSourceChange?: (source: string) => void;
 };
@@ -47,7 +48,14 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
 
   const primary = sources[0];
   let active = primary;
-  let consecutiveFailures = 0;
+  // Counted per kind of call: the poll loop reads the tip before every event
+  // fetch, so a shared counter would be reset by a healthy tip and never
+  // notice that events keep failing.
+  const failures = { tip: 0, events: 0 };
+  const resetFailures = (): void => {
+    failures.tip = 0;
+    failures.events = 0;
+  };
   let fallbackSince: number | null = null;
   let lastReportedName = "";
 
@@ -61,24 +69,27 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
     const now = Date.now();
     if (active !== primary && fallbackSince !== null && now - fallbackSince >= SOURCE_FALLBACK_COOLDOWN_MS) {
       active = primary;
-      consecutiveFailures = 0;
+      resetFailures();
       fallbackSince = null;
     }
     return active;
   }
 
-  function onSuccess(source: EventSource): void {
-    consecutiveFailures = 0;
+  function onSuccess(source: EventSource, call: keyof typeof failures): void {
+    // A late answer from a source that is no longer in use says nothing.
+    if (source !== active) return;
+    failures[call] = 0;
     report(source.name);
   }
 
-  function onFailure(source: EventSource): void {
-    consecutiveFailures++;
-    if (consecutiveFailures >= SOURCE_FAILURES_BEFORE_FALLBACK) {
+  function onFailure(source: EventSource, call: keyof typeof failures): void {
+    if (source !== active) return;
+    failures[call]++;
+    if (failures[call] >= SOURCE_FAILURES_BEFORE_FALLBACK) {
       const next = sources.find((s) => s.name !== source.name);
       if (next) {
         active = next;
-        consecutiveFailures = 0;
+        resetFailures();
         fallbackSince = Date.now();
         report(next.name);
       }
@@ -92,10 +103,10 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
       const source = pickSource();
       try {
         const ledger = await source.getLatestLedger();
-        onSuccess(source);
+        onSuccess(source, "tip");
         return ledger;
       } catch (error) {
-        onFailure(source);
+        onFailure(source, "tip");
         throw error;
       }
     },
@@ -103,10 +114,10 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
       const source = pickSource();
       try {
         const result = await source.fetchEvents(startLedger, endLedger, contractIds, limit);
-        onSuccess(source);
+        onSuccess(source, "events");
         return result;
       } catch (error) {
-        onFailure(source);
+        onFailure(source, "events");
         throw error;
       }
     },
