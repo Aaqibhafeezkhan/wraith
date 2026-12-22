@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -12,7 +13,11 @@ export function useNftTransfers(
   options?: WraithQueryOptions<GetResponse<"/nfts/transfers">>,
 ) {
   return useWraithQuery<GetResponse<"/nfts/transfers">>(
-    queryKeys.nfts.transfers(query),
+    (clientNetwork) =>
+      queryKeys.nfts.transfers(
+        query,
+        effectiveNetwork(query?.network, clientNetwork),
+      ),
     (client) => client.GET("/nfts/transfers", { params: { query } }),
     options,
   );

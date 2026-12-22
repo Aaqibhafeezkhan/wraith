@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -11,7 +12,8 @@ export function useWebhooks(
   options?: WraithQueryOptions<GetResponse<"/webhooks">>,
 ) {
   return useWraithQuery<GetResponse<"/webhooks">>(
-    queryKeys.webhooks.list(),
+    (clientNetwork) =>
+      queryKeys.webhooks.list(effectiveNetwork(undefined, clientNetwork)),
     (client) => client.GET("/webhooks"),
     options,
   );
@@ -24,7 +26,12 @@ export function useWebhookDeliveries(
   options?: WraithQueryOptions<GetResponse<"/webhooks/{id}/deliveries">>,
 ) {
   return useWraithQuery<GetResponse<"/webhooks/{id}/deliveries">>(
-    queryKeys.webhooks.deliveries(id, query),
+    (clientNetwork) =>
+      queryKeys.webhooks.deliveries(
+        id,
+        query,
+        effectiveNetwork(undefined, clientNetwork),
+      ),
     (client) =>
       client.GET("/webhooks/{id}/deliveries", {
         params: { path: { id }, query },
