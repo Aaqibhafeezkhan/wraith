@@ -1314,6 +1314,11 @@ curl "http://localhost:3000/ngn/bills/data-bundles?provider=MTN"
 }
 ```
 
+`GET /ngn/availability` answers `{ "available": true }` when the naira rails are
+configured on this deployment and the request is for mainnet. It makes no
+provider call. Otherwise it answers `503` (`not_configured`) or `400`
+(`mainnet_only`).
+
 The money-moving naira routes are documented in the OpenAPI spec, with
 request, response and error shapes; `docs/ngn-rails.md` is the prose version.
 All are mainnet only and answer failures as `{ error, code }`:

@@ -154,7 +154,7 @@ registry.registerPath({
   path: "/ngn/availability",
   summary: "Are the naira rails enabled on this deployment and network",
   description:
-    "Answers the availability gate for the `/ngn` surface without calling Linq or spending the shared rate allowance. Matches `GET /offramp/availability`.",
+    "Answers the availability gate for the `/ngn` surface without calling the provider or spending the shared rate allowance. Matches `GET /offramp/availability`.",
   responses: {
     200: {
       description: "OK",
