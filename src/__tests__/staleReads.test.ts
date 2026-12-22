@@ -36,6 +36,7 @@ jest.mock("../indexer", () => ({
   isIndexerRunning: jest.fn().mockReturnValue(true),
   isIndexerStopped: jest.fn().mockReturnValue(false),
   getIndexerUnstartedReason: jest.fn().mockReturnValue(undefined),
+  getIndexerNetworkState: jest.fn().mockReturnValue("running"),
 }));
 
 import { queryTransfers, getLastIndexedLedger, prisma } from "../db";
