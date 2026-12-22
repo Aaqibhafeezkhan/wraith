@@ -12,7 +12,7 @@ import { toDisplayAmount } from "./amount";
 export { toDisplayAmount } from "./amount";
 export { withReadReplicas, withPrimary, disconnectReplicas } from "./db/router";
 
-import { withReadReplicas } from "./db/router";
+import { withPrimary, withReadReplicas } from "./db/router";
 import {
   observeDbQuery,
   recordPruneRowsDeleted,
@@ -560,12 +560,17 @@ async function pruneBatch(
   batchSize: number
 ): Promise<{ count: number; mayHaveMore: boolean }> {
   const where = { network: net, ledgerClosedAt: { lt: cutoff } };
-  const rows = await model.findMany({
-    where,
-    select: { id: true },
-    orderBy: { id: "asc" },
-    take: batchSize,
-  });
+  // From the primary: a replica that is behind would return ids already
+  // deleted, and the job would then stop early for this table.
+  const rows = await withPrimary(
+    async () =>
+      await model.findMany({
+        where,
+        select: { id: true },
+        orderBy: { id: "asc" },
+        take: batchSize,
+      })
+  );
   if (rows.length === 0) return { count: 0, mayHaveMore: false };
 
   const { count } = await model.deleteMany({
