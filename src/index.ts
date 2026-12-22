@@ -11,6 +11,7 @@ import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
+import { logTelegramAlertStartup } from "./linq/telegramAlert";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks, unrecognisedNetworkEntries } from "./network";
 import { ExpoClient } from "./push/expoClient";
@@ -43,6 +44,7 @@ async function main() {
   validateEnv();
 
   const bootId = randomUUID();
+  logTelegramAlertStartup();
 
   // A typo in NETWORKS (`testnet,mainet`) must not pass silently: the valid
   // networks still run, but the operator is told once, here at start-up,

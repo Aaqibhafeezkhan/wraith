@@ -498,6 +498,19 @@ export const moneyFailuresTotal = new Counter({
 });
 
 /**
+ * Telegram alerts attempted for money failures.
+ *
+ * The outcome label is bounded to sent, failed, or disabled; chat IDs and
+ * incident identifiers are never metric labels.
+ */
+export const telegramAlertsTotal = new Counter({
+  name: "telegram_alerts_total",
+  help: "Telegram alerts attempted for money failures",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+/**
  * The highest ledger the indexer has committed, per network.
  *
  * A gauge, not a counter: it is a position, and comparing it against the chain

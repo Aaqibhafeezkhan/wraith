@@ -544,6 +544,23 @@ instance can outlast that.
 | `OFFRAMP_LOOKUP_WINDOW_MS` | no (`900000`) | Offramp lookup window. |
 | `OFFRAMP_MAX_AMOUNT_NGN` | no (`10000000`) | Largest `amountNGN` an offramp order may carry. |
 | `OFFRAMP_MAX_AMOUNT_STABLECOIN` | no (`10000`) | Largest `amountStableCoin` an offramp order may carry. |
+| `TELEGRAM_BOT_TOKEN` | no | Bot token from `@BotFather` for send-only money-failure alerts. |
+| `TELEGRAM_ADMIN_CHAT_ID` | no | Positive numeric ID of the admin's private Telegram chat. |
+
+### Telegram money-failure alerts
+
+When a new money failure is recorded, wraith can send a best-effort Telegram alert to one configured private chat. Delivery is send-only: the service does not register a Telegram webhook, read updates, or handle commands.
+
+Set both `TELEGRAM_BOT_TOKEN` and `TELEGRAM_ADMIN_CHAT_ID`. The alert is disabled when either value is absent or invalid. The chat ID must be a positive integer; usernames and group chats are not accepted.
+
+Setup:
+
+1. Create a bot with `@BotFather` and configure its token as `TELEGRAM_BOT_TOKEN`.
+2. The admin, `@Web3Sultan`, must open the bot's private chat and send `/start`. Telegram bots cannot initiate a private conversation.
+3. Run `TELEGRAM_BOT_TOKEN=<token> ./scripts/telegram-chat-id` to read the numeric chat ID from the bot's pending updates.
+4. Set that value as `TELEGRAM_ADMIN_CHAT_ID` and restart wraith.
+
+Alerts are sent only for the first recorded occurrence of each `(network, kind, orderId)`. Messages contain the failure row's operational fields only, omit NINs, bank details and amounts, and HTML-escape provider text. Telegram delivery is dispatched in the background with a 10-second timeout; an unavailable Telegram API does not hold up order reconciliation or webhook handling.
 
 ## Schema convergence
 
