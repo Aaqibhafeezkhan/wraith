@@ -30,6 +30,13 @@ jobs:
       # that point is flushed and downloadable.
       - name: Unit tests
         run: timeout -k 30s 900s npm run test:coverage
+      # test:coverage already chains this check; running it as its own step
+      # keeps the money/webhook/job coverage floor visible in the CI log and
+      # enforced even if the test script changes. It compares the
+      # json-summary reporter output against the committed baseline in
+      # scripts/coverage-baseline.json, which only ever ratchets up.
+      - name: Coverage ratchet (money, webhook, and job paths)
+        run: npm run coverage:ratchet
 
   integration:
     name: Integration tests
