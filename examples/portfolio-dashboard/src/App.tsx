@@ -132,11 +132,11 @@ function App() {
   };
 
   const loadMore = async () => {
-    if (!address || !hasMore || !nextCursor || loadingMore) return;
+    if (!summary || !hasMore || !nextCursor || loadingMore) return;
     setLoadingMore(true);
     setError(null);
     try {
-      const page = await fetchTransfersPage(address, nextCursor);
+      const page = await fetchTransfersPage(summary.address, nextCursor);
       setTransfers((current) => [...current, ...page.transfers]);
       setHasMore(Boolean(page.hasMore));
       setNextCursor(page.nextCursor ?? null);
