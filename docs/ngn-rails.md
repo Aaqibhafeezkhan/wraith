@@ -145,6 +145,26 @@ them it failed.
 
 ---
 
+## `GET /ngn/availability` — the gate
+
+```
+GET /ngn/availability  (x-network: mainnet) → 200 { available: true }
+                                              503 { error, code: "not_configured" }   no LINQ_API_KEY here
+GET /ngn/availability  (x-network: testnet) → 400 { error, code: "mainnet_only" }
+```
+
+This is what a client should call when it wants to know whether to show the
+naira rails. It mirrors `GET /offramp/availability`: it makes **no call to
+Linq**, so it spends none of the shared rate allowance, and it runs behind the
+same router-level configuration and mainnet gates as every other `/ngn` route.
+
+Gate on the body, not only the status, so a proxy error page or redirect cannot
+be read as the rails being up. The response carries `Cache-Control: no-store`,
+so a 200 cached before a rollback cannot keep offering a surface whose other
+routes now 503.
+
+---
+
 ## Onramp — naira in, crypto out
 
 This closes the cold-start problem no amount of wallet code can: a brand-new

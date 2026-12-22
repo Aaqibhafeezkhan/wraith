@@ -83,6 +83,47 @@ beforeEach(() => {
   (getSellRate as jest.Mock).mockResolvedValue({ rate: 1350, currency: "NGN", coin: "USDC" });
 });
 
+describe("GET /ngn/availability", () => {
+  it("answers 200 { available: true } on mainnet when configured without calling Linq", async () => {
+    const res = await mainnet(request(makeApp()).get("/ngn/availability"));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ available: true });
+    expect(res.headers["cache-control"]).toBe("no-store");
+    expect(getOnrampRate).not.toHaveBeenCalled();
+    expect(getSellRate).not.toHaveBeenCalled();
+    expect(provisionCustomer).not.toHaveBeenCalled();
+    expect(getCustomerStatus).not.toHaveBeenCalled();
+  });
+
+  it("answers 503 when LINQ_API_KEY is absent without calling Linq", async () => {
+    delete process.env.LINQ_API_KEY;
+    const res = await mainnet(request(makeApp()).get("/ngn/availability"));
+    expect(res.status).toBe(503);
+    expect(res.body.code).toBe("not_configured");
+    expect(res.body.error).toMatch(/not configured/i);
+    expect(getOnrampRate).not.toHaveBeenCalled();
+    expect(getSellRate).not.toHaveBeenCalled();
+  });
+
+  it("answers 400 on testnet without calling Linq", async () => {
+    const res = await request(makeApp()).get("/ngn/availability").set("x-network", "testnet");
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("mainnet_only");
+    expect(res.body.error).toMatch(/only available on mainnet/i);
+    expect(getOnrampRate).not.toHaveBeenCalled();
+    expect(getSellRate).not.toHaveBeenCalled();
+  });
+
+  it("answers 400 when mainnet is not enabled on this deployment", async () => {
+    process.env.NETWORKS = "testnet";
+    const res = await mainnet(request(makeApp()).get("/ngn/availability"));
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("network_not_enabled");
+    expect(getOnrampRate).not.toHaveBeenCalled();
+    expect(getSellRate).not.toHaveBeenCalled();
+  });
+});
+
 describe("configuration gate", () => {
   it("answers 503 when the key is absent, so a client can gate its CTA", async () => {
     delete process.env.LINQ_API_KEY;

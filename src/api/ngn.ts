@@ -693,6 +693,22 @@ export function createNgnRouter(
     }
   });
 
+  /**
+   * Are the naira rails switched on in this deployment and network?
+   *
+   * Mirrors `GET /offramp/availability`: answers the availability gate without
+   * calling Linq or spending the shared rate allowance. Both router-level gates
+   * above (`isConfigured` and `assertOnrampNetwork`) have already run before
+   * this handler is reached.
+   */
+  router.get("/availability", (_req: Request, res: Response) => {
+    // no-store: this is the answer a client gates a CTA on, and a cached 200
+    // from before a rollback would keep offering naira rails that 503 on every
+    // other route.
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ available: true });
+  });
+
   // ── Customer provisioning ──────────────────────────────────────────────────
 
   /**
