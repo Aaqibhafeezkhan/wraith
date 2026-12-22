@@ -7,7 +7,13 @@ import { processEventBatch, batchTotal } from "./indexer/batch";
 import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
-import { ledgersIndexedTotal, lastIndexedLedger, ledgersGapTotal } from "./metrics";
+import {
+  ledgersIndexedTotal,
+  lastIndexedLedger,
+  ledgersGapTotal,
+  recordActiveSource,
+  type IndexerActiveSource,
+} from "./metrics";
 import { parseContractIdList } from "./utils/contractIds";
 import { logger } from "./logger";
 
@@ -364,6 +370,7 @@ export function createLoopState(network: Network): LoopState {
         input: string,
         init?: { headers?: Record<string, string> }
       ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>,
+      onActiveSourceChange: (source) => recordActiveSource(network, source as IndexerActiveSource),
     }),
     startedAt: Date.now(),
     totalIndexed: 0,
