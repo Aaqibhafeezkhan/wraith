@@ -688,6 +688,28 @@ export function setDiscordOldestUncheckedAge(seconds: number): void {
   discordOldestUncheckedAgeSeconds.set(Math.max(0, seconds));
 }
 
+/** Fixed result vocabulary for `cache_requests_total`. */
+export const CACHE_RESULTS = ["hit", "miss", "bypass", "skipped", "error"] as const;
+export type CacheResult = (typeof CACHE_RESULTS)[number];
+
+/**
+ * Response-cache lookups by route pattern and outcome.
+ *
+ * `route` is always a static Express route pattern (or "unknown"), never a raw
+ * URL or query string, so label cardinality stays bounded.
+ */
+export const cacheRequestsTotal = new Counter({
+  name: "cache_requests_total",
+  help: "Total response-cache lookups by route pattern and result",
+  labelNames: ["route", "result"] as const,
+  registers: [registry],
+});
+
+/** Record one response-cache lookup outcome for a bounded route pattern. */
+export function recordCacheRequest(route: string, result: CacheResult): void {
+  cacheRequestsTotal.inc({ route, result });
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();
