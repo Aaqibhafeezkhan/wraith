@@ -1,6 +1,16 @@
 import { StrKey } from "@stellar/stellar-sdk";
 
-const mockFetchEvents = jest.fn(async () => ({ events: [], highestLedger: 0 }));
+const mockFetchEvents = jest.fn(
+  async (
+    _start: number,
+    _end: number,
+    _contracts: string[],
+    _batchSize: number,
+  ): Promise<{ events: { ledger: number }[]; highestLedger: number }> => ({
+    events: [],
+    highestLedger: 0,
+  }),
+);
 
 jest.mock("../../indexer/sources", () => ({
   createSourceSwitcherWithConfig: jest.fn(() => ({
@@ -35,6 +45,13 @@ jest.mock("../../indexer/lp-shares", () => ({
   ...jest.requireActual("../../indexer/lp-shares"),
   loadKnownLpPools: jest.fn(async () => []),
   upsertLpShareTransfers: jest.fn(async () => 0),
+}));
+
+const mockProcessEventBatch = jest.fn(async () => ({ transfers: 1 }));
+
+jest.mock("../../indexer/batch", () => ({
+  processEventBatch: mockProcessEventBatch,
+  batchTotal: (result: { transfers?: number }) => result.transfers ?? 0,
 }));
 
 jest.mock("../../tokenCache", () => ({
@@ -130,6 +147,8 @@ describe("runBackfill", () => {
     delete process.env.HORIZON_URL_TESTNET;
     delete process.env.HORIZON_URL_MAINNET;
     mockFetchEvents.mockResolvedValue({ events: [], highestLedger: 0 });
+    mockProcessEventBatch.mockReset();
+    mockProcessEventBatch.mockResolvedValue({ transfers: 1 });
   });
 
   afterAll(() => {
@@ -360,6 +379,171 @@ describe("runBackfill", () => {
       }),
     ).rejects.toThrow(/Expected "testnet" or "mainnet"/);
     expect(mockFetchEvents).not.toHaveBeenCalled();
+  });
+
+  describe("chunk failure handling (#374)", () => {
+    const eventAt = (ledger: number) => ({ events: [{ ledger }], highestLedger: ledger });
+
+    it("retries a chunk that fails once, stores it, and leaves no gap", async () => {
+      mockGetBackfillCursor.mockResolvedValue(null);
+      mockFetchEvents
+        .mockRejectedValueOnce(new Error("rpc unavailable"))
+        .mockImplementation(async (start: number) => eventAt(start + 5));
+
+      await runBackfill({
+        fromLedger: 0,
+        toLedger: 20,
+        chunkSize: 10,
+        concurrency: 1,
+        retryDelayMs: 0,
+      });
+
+      // Chunk 0-10 fetched twice (fail + retry), chunk 10-20 once.
+      expect(mockFetchEvents).toHaveBeenCalledTimes(3);
+      expect(mockProcessEventBatch).toHaveBeenCalledTimes(2);
+      expect(mockSetBackfillCursor).toHaveBeenLastCalledWith(
+        { startLedger: 0, endLedger: 20, nextLedger: 20 },
+        "testnet",
+      );
+      expect(mockClearBackfillCursor).toHaveBeenCalledWith("testnet");
+    });
+
+    it("stops non-zero with the cursor at a chunk that keeps failing, and does not clear it", async () => {
+      mockGetBackfillCursor.mockResolvedValue(null);
+      mockFetchEvents.mockImplementation(async (start: number) => {
+        if (start === 10) throw new Error("rpc unavailable");
+        return { events: [], highestLedger: 0 };
+      });
+
+      await expect(
+        runBackfill({
+          fromLedger: 0,
+          toLedger: 30,
+          chunkSize: 10,
+          concurrency: 1,
+          retryDelayMs: 0,
+        }),
+      ).rejects.toThrow(/Chunk 10-20 failed after 3 attempt\(s\)/);
+
+      // 1 success + 3 attempts at the failing chunk; chunk 20-30 never tried.
+      expect(mockFetchEvents).toHaveBeenCalledTimes(4);
+      expect(mockSetBackfillCursor).toHaveBeenLastCalledWith(
+        { startLedger: 0, endLedger: 30, nextLedger: 10 },
+        "testnet",
+      );
+      expect(mockClearBackfillCursor).not.toHaveBeenCalled();
+    });
+
+    it("never moves the cursor past a failed chunk even if later wave chunks succeed", async () => {
+      mockGetBackfillCursor.mockResolvedValue(null);
+      mockFetchEvents.mockImplementation(async (start: number) => {
+        if (start === 0) throw new Error("rpc unavailable");
+        return { events: [], highestLedger: 0 };
+      });
+
+      await expect(
+        runBackfill({
+          fromLedger: 0,
+          toLedger: 30,
+          chunkSize: 10,
+          concurrency: 3,
+          retryDelayMs: 0,
+        }),
+      ).rejects.toThrow(/Chunk 0-10 failed/);
+
+      expect(mockSetBackfillCursor).toHaveBeenLastCalledWith(
+        { startLedger: 0, endLedger: 30, nextLedger: 0 },
+        "testnet",
+      );
+      expect(mockClearBackfillCursor).not.toHaveBeenCalled();
+    });
+
+    it("resumes from the failed chunk on re-run and finishes, clearing the cursor", async () => {
+      const cursors = new Map<string, BackfillCursorState>();
+      mockGetBackfillCursor.mockImplementation(async () => cursors.get("testnet") ?? null);
+      mockSetBackfillCursor.mockImplementation(async (c: BackfillCursorState) => {
+        cursors.set("testnet", { ...c });
+      });
+      mockClearBackfillCursor.mockImplementation(async () => {
+        cursors.delete("testnet");
+      });
+
+      let failing = true;
+      mockFetchEvents.mockImplementation(async (start: number) => {
+        if (failing && start === 10) throw new Error("rpc unavailable");
+        return { events: [], highestLedger: 0 };
+      });
+
+      const options = {
+        fromLedger: 0,
+        toLedger: 30,
+        chunkSize: 10,
+        concurrency: 1,
+        retryDelayMs: 0,
+      };
+      await expect(runBackfill(options)).rejects.toThrow(/Chunk 10-20 failed/);
+      expect(cursors.get("testnet")).toEqual({
+        startLedger: 0,
+        endLedger: 30,
+        nextLedger: 10,
+      });
+
+      failing = false;
+      mockFetchEvents.mockClear();
+      await runBackfill(options);
+
+      // Resumed at 10: only chunks 10-20 and 20-30 fetched.
+      expect(mockFetchEvents.mock.calls.map(([start]) => start)).toEqual([10, 20]);
+      expect(cursors.has("testnet")).toBe(false);
+    });
+
+    it("treats a failed insert as a chunk failure, not zero rows", async () => {
+      mockGetBackfillCursor.mockResolvedValue(null);
+      mockFetchEvents.mockResolvedValue(eventAt(5));
+      mockProcessEventBatch.mockRejectedValue(new Error("insert failed"));
+
+      await expect(
+        runBackfill({
+          fromLedger: 0,
+          toLedger: 10,
+          chunkSize: 10,
+          concurrency: 1,
+          retryDelayMs: 0,
+        }),
+      ).rejects.toThrow(/Chunk 0-10 failed after 3 attempt\(s\)/);
+
+      expect(mockProcessEventBatch).toHaveBeenCalledTimes(3);
+      expect(mockSetBackfillCursor).toHaveBeenLastCalledWith(
+        { startLedger: 0, endLedger: 10, nextLedger: 0 },
+        "testnet",
+      );
+      expect(mockClearBackfillCursor).not.toHaveBeenCalled();
+    });
+
+    it("prints a final summary with ledgers covered, rows stored, and chunks retried", async () => {
+      const log = jest.spyOn(console, "log").mockImplementation(() => undefined);
+      try {
+        mockGetBackfillCursor.mockResolvedValue(null);
+        mockFetchEvents
+          .mockRejectedValueOnce(new Error("rpc unavailable"))
+          .mockResolvedValue(eventAt(5));
+
+        await runBackfill({
+          fromLedger: 0,
+          toLedger: 10,
+          chunkSize: 10,
+          concurrency: 1,
+          retryDelayMs: 0,
+        });
+
+        const summary = log.mock.calls.map((c) => c.join(" ")).find((l) => l.includes("Complete"));
+        expect(summary).toContain("ledgers covered 0→10");
+        expect(summary).toContain("1 rows stored");
+        expect(summary).toContain("1 chunk(s) retried (1 retries)");
+      } finally {
+        log.mockRestore();
+      }
+    });
   });
 });
 
