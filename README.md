@@ -1418,7 +1418,8 @@ run docs:openapi` (and the deployment's network settings).
 | `SOROBAN_RPC_URL_MAINNET`  | —             | Explicit Soroban RPC endpoint for mainnet. Required to index mainnet in multi-network setups. |
 | `SOROBAN_RPC_URL`          | *(see below)* | Legacy Soroban RPC endpoint. Scoped to the configured `STELLAR_NETWORK`. Required when `STELLAR_NETWORK=mainnet` if `SOROBAN_RPC_URL_MAINNET` is unset. |
 | `STELLAR_RPC_URL`          | —             | Backward-compat alias for `SOROBAN_RPC_URL`. Used when `SOROBAN_RPC_URL` is unset.            |
-| `HORIZON_URL`              | —             | Optional Horizon endpoint used as a fallback source when RPC is unhealthy.                    |
+| `HORIZON_URL`              | —             | Optional Horizon endpoint for the fallback source (see `HORIZON_EVENTS_FALLBACK`).             |
+| `HORIZON_EVENTS_FALLBACK`  | `false`       | Set to `true` to opt into the Horizon events fallback when RPC is unhealthy. A Horizon URL alone (e.g. `HORIZON_URL_MAINNET` for price lookup) does not enable it. |
 | `HORIZON_EVENTS_PATH`       | `/events`     | Horizon contract-events path used by the fallback source.                                      |
 | `START_LEDGER`             | *(tip)*       | Ledger to start indexing from. Leave blank to resume from DB state or start near the tip.     |
 | `POLL_INTERVAL_MS`         | `6000`        | Polling interval in ms (\~1 ledger ≈ 6 s)                                                     |
@@ -1445,7 +1446,7 @@ Wraith resolves the RPC endpoint per network:
 
 ### Indexer Source Fallback
 
-If `HORIZON_URL` is set, the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again.
+With `HORIZON_EVENTS_FALLBACK=true` and a Horizon URL configured (`HORIZON_URL_<NETWORK>` or `HORIZON_URL`), the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again. A Horizon URL on its own does not enable the fallback: `HORIZON_URL_MAINNET` is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.
 
 ### Liquidity pools
 
