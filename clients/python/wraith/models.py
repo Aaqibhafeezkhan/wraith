@@ -266,26 +266,16 @@ NFTTransferPage = NftTransferPage
 
 @dataclass
 class NftMetadata:
-    """Resolved token_uri metadata attached to an NFT owner response."""
+    """The ``metadata`` of an NFT owner response: the two fields the API sends."""
 
     token_uri: Optional[str] = None
     name: Optional[str] = None
-    description: Optional[str] = None
-    image: Optional[str] = None
-    raw: Optional[Dict[str, Any]] = None
-    fetched_at: Optional[str] = None
-    fetch_error: Optional[str] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "NftMetadata":
         return cls(
             token_uri=data.get("tokenUri"),
             name=data.get("name"),
-            description=data.get("description"),
-            image=data.get("image"),
-            raw=data.get("raw"),
-            fetched_at=data.get("fetchedAt"),
-            fetch_error=data.get("fetchError"),
         )
 
 
@@ -294,30 +284,28 @@ NFTMetadata = NftMetadata
 
 @dataclass
 class NftOwner:
-    """Current owner of a specific NFT ``(contract, token_id)`` pair."""
+    """Current owner of a specific NFT ``(contract, token_id)`` pair.
+
+    ``GET /nfts/owners/{contract}/{token_id}`` answers with ``contract``,
+    ``token_id``, ``owner`` and ``metadata``. Those two names are not the
+    ``contractId`` and ``tokenId`` of the NFT transfer routes. ``metadata`` is
+    ``None`` when the API sends null. ``raw`` holds the whole answer.
+    """
 
     contract_id: str
     token_id: str
     owner: Optional[str]
-    burned: bool = False
-    last_tx_hash: str = ""
-    last_ledger: int = 0
-    last_updated_at: str = ""
     metadata: Optional[NftMetadata] = None
     raw: Dict[str, Any] = field(default_factory=dict, repr=False)
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "NftOwner":
-        token_val = data.get("tokenId")
+        token_val = data.get("token_id")
         meta = data.get("metadata")
         return cls(
-            contract_id=data.get("contractId", ""),
+            contract_id=data.get("contract", ""),
             token_id=str(token_val) if token_val is not None else "",
             owner=data.get("owner"),
-            burned=bool(data.get("burned", False)),
-            last_tx_hash=data.get("lastTxHash", ""),
-            last_ledger=int(data.get("lastLedger", 0) or 0),
-            last_updated_at=data.get("lastUpdatedAt", ""),
             metadata=NftMetadata.from_dict(meta) if isinstance(meta, dict) else None,
             raw=data,
         )
