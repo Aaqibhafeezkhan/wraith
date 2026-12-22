@@ -54,10 +54,10 @@ Every failure is normalized to [`LinqError`](../src/linq/http.ts) (`status`, opt
 
 | Failure Shape | `LinqError` Produced | Retried? | Dependency Health (`/status`) |
 | --- | --- | --- | --- |
-| Missing `LINQ_API_KEY` | `500`, `"LINQ_API_KEY is not configured"` | No | `unavailable` (`error`) |
+| Missing `LINQ_API_KEY` | `500`, `"LINQ_API_KEY is not configured"` | Not reached: the routers answer `503` first | `unavailable` (`error`) |
 | Local `AbortController` timeout | `504`, `code: "provider_timeout"`, `transport: "timeout"` | **No** in `submitCustomerKyc`; **Yes** (once, if budget remains) in `retryOnProviderFailure` | `unavailable` (`timeout`) |
 | Network / DNS / connection error | `502`, `"Could not reach Linq"`, `transport: "unreachable"` | **Yes** in `retryOnProviderFailure` and `submitCustomerKyc` | `unavailable` (`error`) |
-| `2xx` with invalid JSON | `502`, `"Linq returned a response we could not read"` | **Yes** in `retryOnProviderFailure` | `unavailable` (`error`) |
+| `2xx` with invalid JSON | `502`, `"Linq returned a response we could not read"` | **Yes** in `retryOnProviderFailure` and in `submitCustomerKyc` | `unavailable` (`error`) |
 | `429` Rate Limited | `429`, parses `Retry-After` (seconds or HTTP date) | Only if `rateLimitRetries > 0` and `Date.now() + wait < deadline`. Absorbed retries increment `provider_rate_limit_total{disposition="absorbed"}`; surfaced ones increment `disposition="surfaced"`. | `unavailable` (`rate_limited`) when surfaced |
 | `401` / `403` Auth failure | `401` / `403`, parsed `code` & `message` | No (terminal) | `unavailable` (`error`) — shared API key outage |
 | Other `4xx` (e.g. `400`, `404`, `409`) | `4xx`, `code` from `code`/`errorCode`/`error_code`, `message` from `message`/`error`/`msg`/`detail`/`reason` (or `unexplainedFailure`) | No (terminal) — except `provisionCustomer` adopts `existingCustomerRef` | `healthy` (caller validation error, not provider outage) |
@@ -73,12 +73,14 @@ Linq does not use a single status vocabulary: webhooks send `order.processing`, 
 
 ### Single Source of Truth: `classifyProviderStatus`
 
-All status interpretation flows through [`classifyProviderStatus`](../src/linq/providerStatus.ts) in `src/linq/providerStatus.ts`:
+Metrics, money failures and the status sent to clients are read through [`classifyProviderStatus`](../src/linq/providerStatus.ts) in `src/linq/providerStatus.ts`:
 
 1. **Tokenize** via [`statusWords`](../src/linq/providerStatus.ts): lowercase and split on `[^a-z]+` (whole words only, so `nonrefundable` never matches `refund`).
 2. **Still-moving check** (`STILL_MOVING_WORDS`): if any word is in `pending`, `processing`, `awaiting`, `queued`, `initiated`, `progress`, `not`, `requested`, the status is `{ kind: "moving" }` — **even if an ending word is also present** (e.g. `refund_pending`, `cancel_requested`, `awaiting_refund`).
 3. **Ending check** (`ENDING_WORDS`): otherwise, map recognized words to canonical `ProviderEnding` values (`completed`, `settled`, `disbursed`, `failed`, `rejected`, `timeout`, `expired`, `cancelled`, `refunded`, `reversed`). If at least one matches, return `{ kind: "ended", endings }`.
 4. **Fallback**: anything else is `{ kind: "unknown" }` and is passed through untouched without being counted.
+
+One exception: the periodic sweep decides whether an order is finished with its own [`isTerminalOrderStatus`](../src/jobs/orderReconciliation.ts), which has separate word lists.
 
 A helper [`isRefundOrReversalInProgress`](../src/linq/providerStatus.ts) detects `moving` statuses that also contain a `refunded` or `reversed` word (e.g. `refund_pending`, `reversal_pending`).
 
@@ -129,7 +131,7 @@ Full test-backed details live in [docs/idempotency.md](./idempotency.md). Summar
 
 | Operation | Idempotent? | Mechanism & Code |
 | --- | --- | --- |
-| Offramp order creation | **Yes** | Checked locally in `OfframpOrder` (`@@unique([network, idempotencyKey])`) before calling Linq; `idempotencyKey` is also forwarded in [`createOfframpOrder`](../src/linq/client.ts). Replays with matching wallet + amount return the existing order; mismatches return `409`. |
+| Offramp order creation | **Yes** | Checked locally in `OfframpOrder` (`@@unique([network, idempotencyKey])`) before calling Linq; `idempotencyKey` is also forwarded in [`createOfframpOrder`](../src/linq/client.ts). A replay with the same wallet, amounts, bank details and refund address returns the existing order with a new access token; any difference returns `409`. Rows written before the request fingerprint existed are compared on wallet and amount only. |
 | Customer provisioning | **Yes** (creation) | Keyed on `customerRef` at Linq. [`provisionCustomer`](../src/linq/onramp.ts) retries on 5xx/unreachable and adopts `existingCustomerRef` if Linq reports the email is already bound. Note: does not update existing details, and `created` reflects the moment Linq answered. |
 | Webhook reconciliation | **Yes** | [`reconcileOfframpOrder`](../src/linq/offrampOrders.ts) and [`reconcileNgnOrder`](../src/linq/ngnOrders.ts) target `(network, orderId)`, guard terminal states, and avoid double-counting `orders_terminal_total`. |
 | Order & failure recording | **Yes** (record only) | [`recordNgnOrder`](../src/linq/ngnOrders.ts) upserts on `(network, orderId)`; [`recordMoneyFailure`](../src/linq/moneyFailures.ts) upserts on `(network, kind, orderId)` (incrementing `occurrences`). |
