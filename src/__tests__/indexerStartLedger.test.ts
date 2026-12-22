@@ -243,7 +243,7 @@ describe("startIndexer start-ledger & gap recording", () => {
       mockGetLatestLedger.mockResolvedValue(200_000);
       mockFetchEvents.mockImplementation(async (fromLedger: number) => {
         stopIndexerLoops();
-        return { events: [], latestLedger: fromLedger };
+        return { events: [], highestLedger: fromLedger };
       });
 
       await startIndexer("testnet");
@@ -274,7 +274,7 @@ describe("startIndexer start-ledger & gap recording", () => {
       mockGetLatestLedger.mockResolvedValue(200_000);
       mockFetchEvents.mockImplementation(async (fromLedger: number) => {
         stopIndexerLoops();
-        return { events: [], latestLedger: fromLedger };
+        return { events: [], highestLedger: fromLedger };
       });
 
       await startIndexer("testnet");
