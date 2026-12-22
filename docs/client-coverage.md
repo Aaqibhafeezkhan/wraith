@@ -41,11 +41,12 @@ reason this file exists:
 Both are wider than any single row above, so they are recorded here rather than
 repeated down the table:
 
-- **Network.** The read routes take `network` (or the `X-Network` header) and
-  none of the three can use it properly: Go (#412) and Python (#411) have no way
-  to pass it at all, and react-query's only route in is a client-level header
-  that no cache key includes, so one `QueryClient` pointed at two chains serves
-  one chain's answer for the other (#413).
+- **Network.** The read routes take `network` (or the `X-Network` header).
+  Go (#412) and Python (#411) still have no way to pass it at all.
+  react-query takes a `network` option on `createWraithClient` (sent as
+  `X-Network`, overridable per hook via `query.network`) and includes the
+  effective network in every cache key, so one `QueryClient` pointed at two
+  chains keeps their entries apart (#413).
 - **Writes.** Python can create and delete webhook subscriptions; Go and
   react-query can only list subscriptions and deliveries. No client can place
   an offramp order, which is why that row's `POST /orders` gap (#308) is about

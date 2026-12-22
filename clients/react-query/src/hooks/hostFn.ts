@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -13,7 +14,12 @@ export function useHostFunctionLogs(
   options?: WraithQueryOptions<GetResponse<"/host-fn/{contractId}">>,
 ) {
   return useWraithQuery<GetResponse<"/host-fn/{contractId}">>(
-    queryKeys.hostFn.logs(contractId, query),
+    (clientNetwork) =>
+      queryKeys.hostFn.logs(
+        contractId,
+        query,
+        effectiveNetwork(query?.network, clientNetwork),
+      ),
     (client) =>
       client.GET("/host-fn/{contractId}", {
         params: { path: { contractId }, query },

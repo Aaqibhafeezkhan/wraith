@@ -1,5 +1,5 @@
 export { createWraithClient } from "./client";
-export type { WraithClient, WraithClientOptions } from "./client";
+export type { WraithClient, WraithClientOptions, WraithNetwork } from "./client";
 export {
   WraithClientProvider,
   useWraithClient,
@@ -7,6 +7,7 @@ export {
 export type { WraithClientProviderProps } from "./context";
 export { WraithError } from "./errors";
 export { queryKeys } from "./queryKeys";
+export type { QueryKeyNetwork } from "./queryKeys";
 export type { GetQuery, GetResponse, WraithQueryOptions } from "./internal";
 
 // Hooks — one module per resource.

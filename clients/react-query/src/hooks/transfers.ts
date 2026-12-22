@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -13,7 +14,12 @@ export function useIncomingTransfers(
   options?: WraithQueryOptions<GetResponse<"/transfers/incoming/{address}">>,
 ) {
   return useWraithQuery<GetResponse<"/transfers/incoming/{address}">>(
-    queryKeys.transfers.incoming(address, query),
+    (clientNetwork) =>
+      queryKeys.transfers.incoming(
+        address,
+        query,
+        effectiveNetwork(query?.network, clientNetwork),
+      ),
     (client) =>
       client.GET("/transfers/incoming/{address}", {
         params: { path: { address }, query },
@@ -29,7 +35,12 @@ export function useOutgoingTransfers(
   options?: WraithQueryOptions<GetResponse<"/transfers/outgoing/{address}">>,
 ) {
   return useWraithQuery<GetResponse<"/transfers/outgoing/{address}">>(
-    queryKeys.transfers.outgoing(address, query),
+    (clientNetwork) =>
+      queryKeys.transfers.outgoing(
+        address,
+        query,
+        effectiveNetwork(query?.network, clientNetwork),
+      ),
     (client) =>
       client.GET("/transfers/outgoing/{address}", {
         params: { path: { address }, query },
@@ -45,7 +56,12 @@ export function useAddressTransfers(
   options?: WraithQueryOptions<GetResponse<"/transfers/address/{address}">>,
 ) {
   return useWraithQuery<GetResponse<"/transfers/address/{address}">>(
-    queryKeys.transfers.forAddress(address, query),
+    (clientNetwork) =>
+      queryKeys.transfers.forAddress(
+        address,
+        query,
+        effectiveNetwork(query?.network, clientNetwork),
+      ),
     (client) =>
       client.GET("/transfers/address/{address}", {
         params: { path: { address }, query },
@@ -60,7 +76,8 @@ export function useTransactionTransfers(
   options?: WraithQueryOptions<GetResponse<"/transfers/tx/{txHash}">>,
 ) {
   return useWraithQuery<GetResponse<"/transfers/tx/{txHash}">>(
-    queryKeys.transfers.byTx(txHash),
+    (clientNetwork) =>
+      queryKeys.transfers.byTx(txHash, effectiveNetwork(undefined, clientNetwork)),
     (client) =>
       client.GET("/transfers/tx/{txHash}", {
         params: { path: { txHash } },

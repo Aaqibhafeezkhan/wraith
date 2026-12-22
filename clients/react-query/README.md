@@ -29,7 +29,10 @@ import {
 } from "@wraith/react-query";
 
 const queryClient = new QueryClient();
-const wraith = createWraithClient({ baseUrl: "https://wraith.example.com" });
+const wraith = createWraithClient({
+  baseUrl: "https://wraith.example.com",
+  network: "testnet", // optional default; see "Networks" below
+});
 
 function App({ children }: { children: React.ReactNode }) {
   return (
@@ -75,13 +78,46 @@ One hook per read endpoint this client covers:
 | Status    | `useStatus`                                                                     | `GET /status`                       |
 
 Each hook takes its path params, an optional typed `query` object, and an
-optional React Query `options` object. Non-2xx responses reject with a
-`WraithError` (`.status`, `.body`). Use the exported `queryKeys` factory to
-invalidate or prefetch:
+optional React Query `options` object (`useTransactionTransfers` and
+`useWebhooks` have no query parameters, so they take `options` directly).
+Non-2xx responses reject with a `WraithError` (`.status`, `.body`). Use the
+exported `queryKeys` factory to invalidate or prefetch:
 
 ```ts
 queryClient.invalidateQueries({ queryKey: queryKeys.transfers.all });
 ```
+
+## Networks
+
+Pass `network: "testnet" | "mainnet"` to `createWraithClient` to set the
+default network for every request. It is sent as the `X-Network` header and
+included in every hook's cache key, so two clients pointed at different
+networks under one `QueryClient` can never serve each other's cached data —
+the same address on testnet and mainnet is two cache entries. A network set
+by hand via `headers: { "X-Network": "mainnet" }` is picked up the same way;
+the explicit `network` option wins if both are given.
+
+Most hooks also accept a per-request `query.network`, which beats the client
+default (matching the API, where the query parameter wins over the header)
+and is what the cache key records:
+
+```tsx
+const wraith = createWraithClient({
+  baseUrl: "https://wraith.example.com",
+  network: "testnet",
+});
+
+// Reads mainnet for this call only, cached separately from testnet.
+const { data } = useAccountSummary(address, { network: "mainnet" });
+```
+
+With no network configured anywhere, no selector is sent and the
+deployment's configured network answers; those results are cached under a
+`null` network segment, distinct from explicit testnet/mainnet entries.
+Invalidating `queryKeys.<resource>.all` clears that resource on every
+network. When building a leaf key by hand with the `queryKeys` factory, pass
+the network the hook would resolve to (its `query.network`, else the
+client's default) as the last argument.
 
 ## Coverage
 
@@ -107,11 +143,8 @@ The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-Two caveats that are not about which routes exist. Nothing here issues a `POST`,
-so the client is read-only by construction. And the only way to pick a network
-today is an `X-Network` header on the client, which no cache key includes — one
-`QueryClient` pointed at both chains serves one chain's answer for the other
-(#413; `useAccountSummary` and `useStatus` take no `query` argument either).
+One caveat that is not about which routes exist: nothing here issues a `POST`,
+so the client is read-only by construction.
 
 ## Regenerating
 
