@@ -511,6 +511,75 @@ export const lastIndexedLedger = new Gauge({
 });
 
 /**
+ * The indexed tables the retention prune deletes from, as a finite label set.
+ *
+ * These are the labels `pruneOldTransfers` in src/db.ts keys its hand-written
+ * table list by — one entry per table, spelled out there on purpose (see the
+ * outage note on that function). Nothing else may become a `table` value.
+ */
+export const PRUNE_TABLES = [
+  "transfers",
+  "nftTransfers",
+  "hostFnLogs",
+  "lpShareTransfers",
+] as const;
+export type PruneTable = (typeof PRUNE_TABLES)[number];
+
+/**
+ * Rows the retention prune has deleted, per network and table (#373).
+ *
+ * Pruning used to be invisible: no metric said whether it ran or what it
+ * removed, so a table it missed (or a typo'd `RETENTION_DAYS` that stopped it)
+ * only showed up as a full disk. A flat counter on a table that is being
+ * written to is the early warning, and the per-table split is what makes a
+ * missed table visible instead of averaged away in a total.
+ */
+export const pruneRowsDeletedTotal = new Counter({
+  name: "prune_rows_deleted_total",
+  help: "Rows deleted by the retention prune, per network and table",
+  labelNames: ["network", "table"] as const,
+  registers: [registry],
+});
+
+/**
+ * When the retention prune last drained a network, per network (#373).
+ *
+ * Set only by a run that finished every table, not by one that stopped on its
+ * time budget with rows left: the alert this feeds is "pruning is not keeping
+ * up", and a partial run advancing the timestamp would hide exactly that.
+ * `time() - prune_last_success_timestamp_seconds` growing past a few prune
+ * intervals means old rows are accumulating again.
+ */
+export const pruneLastSuccessTimestampSeconds = new Gauge({
+  name: "prune_last_success_timestamp_seconds",
+  help: "Unix time the retention prune last completed for a network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/** Record one batch of prune deletions. Zero is recorded so the series exists. */
+export function recordPruneRowsDeleted(network: Network, table: PruneTable, count: number): void {
+  pruneRowsDeletedTotal.inc({ network, table }, Math.max(0, count));
+}
+
+/** Mark a network's prune as completed at `at` (defaults to now). */
+export function recordPruneSuccess(network: Network, at: Date = new Date()): void {
+  pruneLastSuccessTimestampSeconds.set({ network }, at.getTime() / 1000);
+}
+
+/**
+ * Touch every prune series for `networks` at zero, so a scrape shows "nothing
+ * deleted yet" rather than no data at all before the first run finishes.
+ */
+export function initPruneMetrics(networks: readonly Network[]): void {
+  for (const network of networks) {
+    for (const table of PRUNE_TABLES) recordPruneRowsDeleted(network, table, 0);
+    // Deliberately not the success gauge: setting it here would claim a prune
+    // completed at boot, which is the one thing it must never say falsely.
+  }
+}
+
+/**
  * Wall-clock duration of instrumented database operations.
  *
  * Buckets run from 5ms to 10s: below 5ms nothing here is worth alerting on,
