@@ -212,12 +212,31 @@ describe("isLpShareEvent", () => {
   });
 
   it("rejects a mint with no recipient topic", () => {
+    // CAP-67: [mint, to] is a valid current-format mint, so "no recipient"
+    // now means no Address topic at all.
     const ev: RawEvent = {
       ...COMMON,
-      topic: [nativeToScVal("mint", { type: "symbol" }), Address.fromString(POOL_ADMIN).toScVal()],
+      topic: [nativeToScVal("mint", { type: "symbol" })],
       value: nativeToScVal(1n, { type: "i128" }),
     };
-    expect(isLpShareEvent(ev)).toBe(false);
+    expect(isLpShareEvent(ev, KNOWN_POOLS)).toBe(false);
+  });
+
+  it("accepts current-format share mints [mint, to] and [mint, to, asset] (#365)", () => {
+    for (const topic of [
+      [nativeToScVal("mint", { type: "symbol" }), Address.fromString(ALICE).toScVal()],
+      [
+        nativeToScVal("mint", { type: "symbol" }),
+        Address.fromString(ALICE).toScVal(),
+        nativeToScVal("native", { type: "string" }),
+      ],
+    ]) {
+      const ev: RawEvent = { ...COMMON, topic, value: nativeToScVal(750n, { type: "i128" }) };
+      const r = parseLpShareEvent(ev, KNOWN_POOLS);
+      expect(r?.action).toBe("deposit");
+      expect(r?.toAddress).toBe(ALICE);
+      expect(r?.shares).toBe("750");
+    }
   });
 });
 

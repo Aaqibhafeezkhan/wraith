@@ -46,7 +46,15 @@ jest.mock("@stellar/stellar-sdk", () => {
   return { ...actual, rpc: { ...actual.rpc, Server: FakeServer } };
 });
 
-import { _resetChainClients, isVeilWallet } from "../../discord/chain";
+// No indexer RPC either, so on testnet with nothing configured there is no
+// RPC endpoint at all — the case where Horizon used to never be asked.
+jest.mock("../../rpc", () => ({
+  getRpc: () => {
+    throw new Error("no indexer RPC configured");
+  },
+}));
+
+import { _resetChainClients, firstOperationAt, isVeilWallet, recentOperationCount } from "../../discord/chain";
 import { discordRpcUrls } from "../../discord/config";
 
 const FIRST = "https://first.example";
@@ -116,5 +124,89 @@ describe("checking a wallet's code", () => {
   it("says missing, not no, when the network has no entry for the address", async () => {
     behaviour.set(FIRST, "missing");
     expect(await isVeilWallet(WALLET)).toBe("missing");
+  });
+});
+
+describe("reading Horizon", () => {
+  const ACCOUNT = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+  const fetchMock = jest.fn();
+  const originalFetch = global.fetch;
+
+  function horizonAnswer(status: number, records: { created_at: string }[] = []) {
+    return {
+      status,
+      ok: status >= 200 && status < 300,
+      json: async () => ({ _embedded: { records } }),
+    };
+  }
+
+  beforeEach(() => {
+    fetchMock.mockReset();
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterAll(() => {
+    global.fetch = originalFetch;
+  });
+
+  it("calls a failing Horizon at most twice, whatever the number of RPC endpoints", async () => {
+    // Mainnet with a configured endpoint: four RPC endpoints in all. The
+    // Horizon URL used to be retried once per endpoint.
+    fetchMock.mockResolvedValue(horizonAnswer(503));
+    expect(await recentOperationCount(ACCOUNT)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+
+    fetchMock.mockClear();
+    expect(await firstOperationAt(ACCOUNT)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("retries once after a network error and then answers", async () => {
+    const now = Date.parse("2026-12-22T00:00:00.000Z");
+    fetchMock
+      .mockRejectedValueOnce(new TypeError("fetch failed"))
+      .mockResolvedValueOnce(
+        horizonAnswer(200, [
+          { created_at: "2026-12-21T00:00:00.000Z" },
+          { created_at: "2026-10-01T00:00:00.000Z" },
+        ]),
+      );
+    expect(await recentOperationCount(ACCOUNT, now)).toBe(1);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not retry a 429", async () => {
+    fetchMock.mockResolvedValue(horizonAnswer(429));
+    expect(await recentOperationCount(ACCOUNT)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a 404 with 0 operations and no first-seen date, in one call each", async () => {
+    fetchMock.mockResolvedValue(horizonAnswer(404));
+    expect(await recentOperationCount(ACCOUNT)).toBe(0);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    fetchMock.mockClear();
+    expect(await firstOperationAt(ACCOUNT)).toBeNull();
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("returns null on timeout, so the caller keeps the role", async () => {
+    const timeout = new Error("The operation was aborted");
+    timeout.name = "AbortError";
+    fetchMock.mockRejectedValue(timeout);
+    expect(await recentOperationCount(ACCOUNT)).toBeNull();
+    expect(await firstOperationAt(ACCOUNT)).toBeNull();
+  });
+
+  it("still asks Horizon when no RPC endpoint is configured", async () => {
+    process.env.DISCORD_NETWORK = "testnet";
+    delete process.env.DISCORD_SOROBAN_RPC_URL;
+    expect(discordRpcUrls()).toEqual([]);
+    fetchMock.mockResolvedValue(horizonAnswer(200, [{ created_at: "2026-12-01T12:00:00.000Z" }]));
+
+    expect(await firstOperationAt(ACCOUNT)).toEqual(new Date("2026-12-01T12:00:00.000Z"));
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0][0])).toContain("https://horizon-testnet.stellar.org/accounts/");
   });
 });

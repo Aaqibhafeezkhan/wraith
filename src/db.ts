@@ -907,12 +907,14 @@ export async function getNftMetadata(
   contractId: string,
   tokenId: string,
   network?: Network
-): Promise<{ name: string | null; tokenUri: string | null } | null> {
+): Promise<{ name: string | null; tokenUri: string | null; fetchedAt: Date } | null> {
   return prisma.nftMetadata.findUnique({
     where: {
       network_contractId_tokenId: { network: resolveNetwork(network), contractId, tokenId },
     },
-    select: { name: true, tokenUri: true },
+    // fetchedAt lets enrichment tell a fresh empty row (trusted for a day)
+    // from a stale one left by a past failure (retried) — see #366.
+    select: { name: true, tokenUri: true, fetchedAt: true },
   });
 }
 

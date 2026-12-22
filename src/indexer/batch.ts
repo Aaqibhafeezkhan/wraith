@@ -196,8 +196,10 @@ export async function processEventBatch(
       })),
       {
         getCached: (contractId, tokenId) => getNftMetadata(contractId, tokenId, net),
-        fetch: (contractId, tokenIdScVal) =>
-          fetchNftMetadata(contractId, tokenIdScVal, net).catch(() => ({})),
+        // No .catch(() => ({})) here: a failed lookup must stay a failure
+        // (fetchNftMetadata resolves null, enrichment writes no row), not be
+        // rewritten into an empty answer and cached forever (#366).
+        fetch: (contractId, tokenIdScVal) => fetchNftMetadata(contractId, tokenIdScVal, net),
         upsert: (contractId, tokenId, meta) => upsertNftMetadata(contractId, tokenId, meta, net),
       },
       {

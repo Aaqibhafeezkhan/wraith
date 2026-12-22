@@ -29,16 +29,68 @@ function decodeAddress(scVal: StellarSdk.xdr.ScVal): string | null {
 }
 
 /**
- * Decode an i128 ScVal to a decimal string.
- * i128 values are two i64s: hi (signed) and lo (unsigned).
+ * Decode an event value to a decimal amount string, or null when it carries
+ * no amount.
+ *
+ * CAP-67 values come in two shapes: a bare i128, and — for a muxed
+ * destination — a map `{ amount: i128, to_muxed_id: u64 }`. The muxed id is
+ * not stored here (that is #351); only the amount is read. Anything else
+ * (a string, void, a map without an i128 `amount`, …) has no amount and
+ * must be treated as malformed, never stringified into the amount column.
  */
-function decodeI128(scVal: StellarSdk.xdr.ScVal): string {
-  const native = StellarSdk.scValToNative(scVal);
-  // scValToNative converts i128 to BigInt in newer stellar-sdk versions.
-  if (typeof native === "bigint") return native.toString();
-  // Fallback: handle as number (may lose precision for very large amounts).
-  if (typeof native === "number") return native.toString();
-  return String(native);
+function decodeI128(scVal: StellarSdk.xdr.ScVal): string | null {
+  const type = scVal.switch();
+  if (type === StellarSdk.xdr.ScValType.scvI128()) {
+    const native = StellarSdk.scValToNative(scVal);
+    return typeof native === "bigint" ? native.toString() : null;
+  }
+  if (type === StellarSdk.xdr.ScValType.scvMap()) {
+    const entries = scVal.map() ?? [];
+    for (const entry of entries) {
+      const key = entry.key();
+      if (
+        key.switch() === StellarSdk.xdr.ScValType.scvSymbol() &&
+        key.sym().toString() === "amount"
+      ) {
+        const val = entry.val();
+        if (val.switch() !== StellarSdk.xdr.ScValType.scvI128()) return null;
+        const native = StellarSdk.scValToNative(val);
+        return typeof native === "bigint" ? native.toString() : null;
+      }
+    }
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Resolve the counterparty address of a mint/clawback event from its topics,
+ * by topic type rather than fixed position.
+ *
+ * Protocol 23 (CAP-67) removed the admin topic:
+ *   mint:     old ["mint", admin, to]        new ["mint", to] / ["mint", to, asset]
+ *   clawback: old ["clawback", admin, from]  new ["clawback", from] / ["clawback", from, asset]
+ *
+ * The receiver/holder is the last Address topic; a trailing String topic is
+ * the Stellar Asset Contract's asset name. Old events still arrive via
+ * backfill, so both layouts must decode. Returns null for any other shape.
+ */
+export function decodeMintClawbackCounterparty(
+  topic: StellarSdk.xdr.ScVal[]
+): string | null {
+  const rest = topic.slice(1);
+  // Optional trailing asset string (SAC events).
+  if (
+    rest.length > 0 &&
+    rest[rest.length - 1].switch() === StellarSdk.xdr.ScValType.scvString()
+  ) {
+    rest.pop();
+  }
+  // One address (new layout) or admin + counterparty (old layout).
+  if (rest.length < 1 || rest.length > 2) return null;
+  const addresses = rest.map(decodeAddress);
+  if (addresses.some((a) => a === null)) return null;
+  return addresses[addresses.length - 1];
 }
 
 // ─── Main parser ──────────────────────────────────────────────────────────────
@@ -58,24 +110,23 @@ function decodeI128(scVal: StellarSdk.xdr.ScVal): string {
  *     topics[3] = String(asset)   ← ignored; from/to/amount are as above
  *
  * The value type is the fungible/NFT discriminator (#364): only an i128
- * value is an amount. A `transfer` whose value is a u32/u128 token id (the
- * 3-topic NFT layout) or void (token id in topics[3]) is not a fungible
- * transfer and returns null here; `isNftTransferEvent` claims it instead.
+ * value, or a map with an i128 under amount, is an amount. A `transfer` whose
+ * value is a u32/u128 token id (the 3-topic NFT layout) or void (token id in
+ * topics[3]) is not a fungible transfer and is refused here;
+ * `isNftTransferEvent` claims it instead.
  *
- *   mint:
- *     topics[0] = Symbol("mint")
- *     topics[1] = Address(admin)   ← NOT the from for our purposes
- *     topics[2] = Address(to)
- *     value     = i128(amount)
+ *   mint (CAP-67 removed the admin topic; old layout still backfilled):
+ *     topics    = ["mint", to] | ["mint", to, asset] | ["mint", admin, to]
+ *     value     = i128(amount) | { amount: i128, to_muxed_id }
  *
  *   burn:
  *     topics[0] = Symbol("burn")
  *     topics[1] = Address(from)
  *     value     = i128(amount)
  *
- *   clawback:
- *     topics[0] = Symbol("clawback")
- *     topics[1] = Address(from)    ← the account being clawed back
+ *   clawback (same admin removal as mint):
+ *     topics    = ["clawback", from] | ["clawback", from, asset]
+ *               | ["clawback", admin, from]
  *     value     = i128(amount)
  *
  * Returns null if the event is not a recognised token event or is malformed.
@@ -95,11 +146,13 @@ export function parseEvent(
   if (!KNOWN_EVENT_TYPES.has(eventType)) return null;
 
   // ── Decode amount (value) ─────────────────────────────────
-  // Only an i128 value is a fungible amount (#364). Without this, a
-  // 3-topic NFT transfer's u32 token id decoded as an amount of that many
-  // stroops, and a 4-topic NFT's void value as the string "null".
-  if (value.switch() !== StellarSdk.xdr.ScValType.scvI128()) return null;
+  // A recognised token event whose value carries no i128 amount is
+  // malformed: throw so parseEvents skips and counts it as such, rather
+  // than storing a stringified non-amount.
   const amount = decodeI128(value);
+  if (amount === null) {
+    throw new Error(`Malformed ${eventType} event: value carries no i128 amount`);
+  }
 
   // ── Decode addresses by event type ───────────────────────
   let fromAddress: string | null = null;
@@ -117,24 +170,29 @@ export function parseEvent(
     }
 
   } else if (eventType === "mint") {
-    // topics[1] = admin (ignored as "from"), topics[2] = to recipient
-    if (topic.length < 3) {
-      throw new Error(`Malformed mint event: expected at least 3 topics, got ${topic.length}`);
-    }
-    toAddress = decodeAddress(topic[2]);
+    // Receiver by topic type: last Address topic (see helper for layouts).
+    toAddress = decodeMintClawbackCounterparty(topic);
     if (!toAddress) {
       throw new Error("Malformed mint event: invalid to address");
     }
     // fromAddress stays null — it's a mint, no sender
 
-  } else if (eventType === "burn" || eventType === "clawback") {
-    // topics[1] = from (the holder being burned/clawed)
+  } else if (eventType === "clawback") {
+    // Holder by topic type: last Address topic, never the old admin topic.
+    fromAddress = decodeMintClawbackCounterparty(topic);
+    if (!fromAddress) {
+      throw new Error("Malformed clawback event: invalid from address");
+    }
+    // toAddress stays null
+
+  } else if (eventType === "burn") {
+    // topics[1] = from (the holder being burned)
     if (topic.length < 2) {
-      throw new Error(`Malformed ${eventType} event: expected at least 2 topics, got ${topic.length}`);
+      throw new Error(`Malformed burn event: expected at least 2 topics, got ${topic.length}`);
     }
     fromAddress = decodeAddress(topic[1]);
     if (!fromAddress) {
-      throw new Error(`Malformed ${eventType} event: invalid from address`);
+      throw new Error("Malformed burn event: invalid from address");
     }
     // toAddress stays null
   }

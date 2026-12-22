@@ -213,15 +213,67 @@ export function parseNftEvents(
 // ─── Metadata fetch ───────────────────────────────────────────────────────────
 
 /**
+ * Source account for read-only simulations. Any valid address works — it
+ * doesn't need funds. Same constant `src/rpc.ts` uses for the same job; it
+ * must stay a full, valid strkey (`StrKey.isValidEd25519PublicKey`), because
+ * `new Account(...)` throws on anything else and the lookup then never runs.
+ */
+export const NFT_METADATA_SIMULATION_SOURCE =
+  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
+
+/**
+ * One simulated getter call, in three outcomes that must not be conflated:
+ *  - `value`: the contract answered with a string;
+ *  - `absent`: the chain answered that there is no such function (or no such
+ *    contract) — that IS an answer, and it is worth saving;
+ *  - `failed`: the call could not be made or its answer could not be read
+ *    (transport error, timeout, an unrelated host trap) — nothing was
+ *    learned, so nothing may be saved as if it were an answer.
+ */
+type GetterOutcome =
+  | { kind: "value"; value: string }
+  | { kind: "absent" }
+  | { kind: "failed" };
+
+/**
+ * Simulation errors that mean "this contract has no such function" (or is not
+ * there at all), as opposed to a call that failed for some other reason.
+ * Soroban reports a missing export as a WasmVm InvalidAction trap with this
+ * wording in the error/diagnostic text.
+ */
+const ABSENT_FUNCTION_PATTERNS: RegExp[] = [
+  /non-existent contract function/i,
+  /no such function/i,
+  /unknown function/i,
+  /function .* not found/i,
+  /contract .* not found/i,
+  /missing.*contract (instance|code)/i,
+];
+
+function isAbsentFunctionError(sim: unknown): boolean {
+  if (!sim || typeof sim !== "object") return false;
+  const error = (sim as { error?: unknown }).error;
+  if (typeof error !== "string") return false;
+  return ABSENT_FUNCTION_PATTERNS.some((pattern) => pattern.test(error));
+}
+
+/**
  * Lazily fetch NFT metadata by simulating contract calls.
  * Tries `token_uri(token_id)` and `name()` — both optional by spec.
- * Never throws; returns whatever could be fetched.
+ *
+ * Returns the payload when both calls produced an answer (a value, or a
+ * definite "no such function") — including `{}` for a contract that truly
+ * has neither. Returns `null` when either call could not be made: nothing
+ * was learned, the caller must write no row, and the token stays uncached
+ * for a later retry. A value fetched alongside a failed call is discarded
+ * for the same reason — saving it would cache the failed half as "absent"
+ * forever. Never throws for RPC/transport failures.
  */
 export async function fetchNftMetadata(
   contractId: string,
   tokenIdScVal: xdr.ScVal,
   network?: Network
-): Promise<NftMetadataPayload> {
+): Promise<NftMetadataPayload | null> {
   // Read from the caller's network rather than the process-wide env var: with
   // one loop per network, a module-level lookup would sign every simulation
   // with whichever passphrase happened to be configured, so a mainnet metadata
@@ -229,44 +281,43 @@ export async function fetchNftMetadata(
   const net = resolveNetwork(network);
   const networkPassphrase = net === "mainnet" ? Networks.PUBLIC : Networks.TESTNET;
 
-  // Any valid address works as a simulation source — it doesn't need funds.
-  const dummy = new Account(
-    "GAAZI4TCR3TY5OJHCTJC2A4QSY6CJWJH5IAJTGKIN2ER7LBNVKOCCWN",
-    "0"
-  );
+  const dummy = new Account(NFT_METADATA_SIMULATION_SOURCE, "0");
   const contract = new Contract(contractId);
   const rpc = getRpc(net);
+
+  async function callGetter(method: string, args: xdr.ScVal[]): Promise<GetterOutcome> {
+    try {
+      const tx = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
+        .addOperation(contract.call(method, ...args))
+        .setTimeout(30)
+        .build();
+      const sim = await rpc.simulateTransaction(tx);
+      if ("result" in sim && sim.result) {
+        const val = scValToNative(sim.result.retval);
+        // A non-string answer is still an answer: this getter does not
+        // provide metadata we can store, which is the same as absent.
+        return typeof val === "string" ? { kind: "value", value: val } : { kind: "absent" };
+      }
+      if (isAbsentFunctionError(sim)) return { kind: "absent" };
+      // A simulation error for any other reason, or no result at all: the
+      // call did not produce an answer worth saving.
+      return { kind: "failed" };
+    } catch {
+      // Transport failure / timeout / undecodable response: nothing learned.
+      return { kind: "failed" };
+    }
+  }
+
+  // Sequential, as before: the enrichment pool already bounds how many
+  // tokens are looked up at once, and doubling each lookup's in-flight
+  // simulations would double that bound against the RPC endpoint.
+  const tokenUri = await callGetter("token_uri", [tokenIdScVal]);
+  const name = await callGetter("name", []);
+
+  if (tokenUri.kind === "failed" || name.kind === "failed") return null;
+
   const result: NftMetadataPayload = {};
-
-  // Try token_uri(token_id)
-  try {
-    const tx = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
-      .addOperation(contract.call("token_uri", tokenIdScVal))
-      .setTimeout(30)
-      .build();
-    const sim = await rpc.simulateTransaction(tx);
-    if ("result" in sim && sim.result) {
-      const val = scValToNative(sim.result.retval);
-      if (typeof val === "string") result.tokenUri = val;
-    }
-  } catch {
-    // function absent or simulation failure — skip silently
-  }
-
-  // Try name() for the collection name
-  try {
-    const tx = new TransactionBuilder(dummy, { fee: "100", networkPassphrase })
-      .addOperation(contract.call("name"))
-      .setTimeout(30)
-      .build();
-    const sim = await rpc.simulateTransaction(tx);
-    if ("result" in sim && sim.result) {
-      const val = scValToNative(sim.result.retval);
-      if (typeof val === "string") result.name = val;
-    }
-  } catch {
-    // function absent or simulation failure — skip silently
-  }
-
+  if (tokenUri.kind === "value") result.tokenUri = tokenUri.value;
+  if (name.kind === "value") result.name = name.value;
   return result;
 }
