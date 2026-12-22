@@ -7,6 +7,7 @@ import fs from "fs";
 import { once } from "events";
 import { finished } from "stream/promises";
 import { z } from "zod";
+import { StrKey } from "@stellar/stellar-sdk";
 import { requestNetwork } from "../middleware/network";
 import { parseOr400 } from "../openapi/validation";
 import type { Network } from "../network";
@@ -34,18 +35,42 @@ const DEFAULT_MAX_ROWS = Math.min(
   ABSOLUTE_MAX_ROWS,
 );
 
+// The event types a transfer row can have. The same four the JSON routes take.
+const EVENT_TYPES = ["transfer", "mint", "burn", "clawback"];
+
 // ── Query-param schema ────────────────────────────────────────────────────────
 // Exported so the OpenAPI build can reference it.
 export const exportQuerySchema = z.object({
   address:    z.string().trim().optional(),
   contractId: z.string().trim().optional(),
+  // Same filter as contractId, under the name the JSON transfer routes use.
+  // Checked, because a key Zod does not know is dropped: before this was here,
+  // `?token=` was ignored and the file held every token.
+  token:      z.string().trim()
+                .refine((v) => StrKey.isValidContract(v), {
+                  message: 'Invalid token address: Must be a 56-character Stellar contract address starting with "C"',
+                })
+                .optional(),
   fromLedger: z.coerce.number().int().min(0).optional(),
   toLedger:   z.coerce.number().int().min(0).optional(),
   fromDate:   z.string().datetime({ offset: true, message: "Invalid date — expected ISO 8601 (e.g. 2025-01-01T00:00:00Z)" })
                 .transform((v) => new Date(v)).optional(),
   toDate:     z.string().datetime({ offset: true, message: "Invalid date — expected ISO 8601 (e.g. 2025-01-01T00:00:00Z)" })
                 .transform((v) => new Date(v)).optional(),
-  eventType:  z.string().trim().optional(),
+  // One value or a comma-separated list. An unknown value is refused: it used
+  // to match no row, so a typing mistake gave an empty file and a 200.
+  eventType:  z.string()
+                .transform((v) => v.split(",").map((s) => s.trim()).filter(Boolean))
+                .superRefine((types, ctx) => {
+                  const invalid = types.filter((type) => !EVENT_TYPES.includes(type));
+                  if (invalid.length > 0) {
+                    ctx.addIssue({
+                      code: z.ZodIssueCode.custom,
+                      message: `Invalid eventType: "${invalid.join('", "')}". Valid values: ${EVENT_TYPES.join(", ")}.`,
+                    });
+                  }
+                })
+                .optional(),
   maxRows:    z.coerce.number().int()
                 .min(1, "maxRows must be >= 1")
                 .max(ABSOLUTE_MAX_ROWS, `maxRows must be <= ${ABSOLUTE_MAX_ROWS}`)
@@ -56,7 +81,7 @@ type ExportQuery = z.infer<typeof exportQuerySchema>;
 
 // ── Shared: build a Prisma where clause from validated params ─────────────────
 function buildWhere(params: ExportQuery, network: Network) {
-  const { address, contractId, fromLedger, toLedger, fromDate, toDate, eventType } = params;
+  const { address, contractId, token, fromLedger, toLedger, fromDate, toDate, eventType } = params;
 
   // Network first: an export must not leak rows from a chain the caller did
   // not ask for, and every filter below narrows within it.
@@ -66,10 +91,9 @@ function buildWhere(params: ExportQuery, network: Network) {
     where.OR = [{ fromAddress: address }, { toAddress: address }];
   }
   if (contractId) where.contractId = contractId;
-  if (eventType) {
-    const types = eventType.split(",").map((s) => s.trim()).filter(Boolean);
-    if (types.length) where.eventType = { in: types };
-  }
+  // When both are sent, token wins, as in queryTransfers.
+  if (token) where.contractId = token;
+  if (eventType?.length) where.eventType = { in: eventType };
 
   const ledgerRange: Record<string, number> = {};
   if (fromLedger !== undefined) ledgerRange.gte = fromLedger;
