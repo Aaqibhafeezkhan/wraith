@@ -57,6 +57,6 @@ USER node
 
 # Healthcheck so orchestrators can tell the container is serving traffic.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://localhost:3000/healthz >/dev/null 2>&1 || exit 1
+  CMD wget -qO- http://localhost:${PORT:-3000}/healthz >/dev/null 2>&1 || exit 1
 
 CMD ["node", "dist/index.js"]
