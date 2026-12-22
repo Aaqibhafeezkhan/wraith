@@ -70,6 +70,26 @@ describe("dependency status", () => {
     recordDependencyOutcome("linq", false, 10, "error");
 
     const reported = getDependencyStatus().dependencies.linq;
-    expect(["timeout", "error"]).toContain(reported.error);
+    expect(["timeout", "error", "rate_limited"]).toContain(reported.error);
+  });
+
+  it("keeps a surfaced rate limit visible with the bounded rate_limited reason", () => {
+    // A 429 that reaches the caller means the shared provider key is refusing
+    // traffic for every user, so /status should show it — but only as the
+    // fixed word, never the provider's own message.
+    recordDependencyOutcome("linq", false, 10, "rate_limited");
+
+    const status = getDependencyStatus();
+    expect(status.railsUsable).toBe(false);
+    expect(status.dependencies.linq).toMatchObject({
+      status: "unavailable",
+      error: "rate_limited",
+    });
+    expect(Object.keys(status.dependencies.linq).sort()).toEqual([
+      "error",
+      "lastChecked",
+      "latencyMs",
+      "status",
+    ]);
   });
 });
