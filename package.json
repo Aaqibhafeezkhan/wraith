@@ -8,7 +8,9 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "test": "jest --runInBand",
-    "test:coverage": "jest --runInBand --coverage",
+    "test:coverage": "jest --runInBand --coverage && node scripts/check-coverage-ratchet.js",
+    "coverage:ratchet": "node scripts/check-coverage-ratchet.js",
+    "coverage:ratchet:update": "node scripts/check-coverage-ratchet.js --update",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:watch": "jest --watch",
     "test:chaos": "jest --runInBand --testPathPatterns=tests/chaos --testTimeout=300000 --config=jest.chaos.config.js",
@@ -55,12 +57,61 @@
       "json"
     ],
     "clearMocks": true,
+    "coverageReporters": [
+      "clover",
+      "json",
+      "lcov",
+      "text",
+      "json-summary"
+    ],
     "coverageThreshold": {
       "global": {
         "lines": 80,
         "functions": 77,
         "branches": 68,
         "statements": 78
+      },
+      "./src/linq/": {
+        "lines": 96,
+        "functions": 97,
+        "branches": 91,
+        "statements": 95
+      },
+      "./src/api/ngn.ts": {
+        "lines": 93,
+        "functions": 88,
+        "branches": 89,
+        "statements": 93
+      },
+      "./src/api/offramp.ts": {
+        "lines": 93,
+        "functions": 95,
+        "branches": 82,
+        "statements": 93
+      },
+      "./src/api/linqWebhook.ts": {
+        "lines": 85,
+        "functions": 100,
+        "branches": 75,
+        "statements": 86
+      },
+      "./src/api/webhooks.ts": {
+        "lines": 92,
+        "functions": 100,
+        "branches": 68,
+        "statements": 87
+      },
+      "./src/workers/": {
+        "lines": 46,
+        "functions": 41,
+        "branches": 52,
+        "statements": 47
+      },
+      "./src/jobs/": {
+        "lines": 86,
+        "functions": 86,
+        "branches": 71,
+        "statements": 86
       }
     },
     "collectCoverageFrom": [

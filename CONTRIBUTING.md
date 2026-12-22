@@ -103,7 +103,24 @@ npm test
 
 # Equivalent explicit command
 npx jest --runInBand
+
+# Full suite with coverage, plus the coverage ratchet described below
+npm run test:coverage
 ```
+
+Coverage has two floors. Jest enforces the global `coverageThreshold` in
+`package.json` plus stricter per-path thresholds for the directories and
+files that carry money, webhooks, and jobs (`src/linq/`, `src/api/ngn.ts`,
+`src/api/offramp.ts`, `src/api/linqWebhook.ts`, `src/api/webhooks.ts`,
+`src/workers/`, `src/jobs/`). On top of those integer thresholds,
+`scripts/check-coverage-ratchet.js` compares the exact percentages from the
+coverage summary against the committed baseline in
+`scripts/coverage-baseline.json` and fails if any protected path drops on any
+metric. The baseline only ever moves up: after improving coverage on a
+protected path, run `npm run coverage:ratchet:update` and commit the raised
+baseline — never edit its numbers down. Paths outside the protected list are
+governed by the global threshold alone, so unrelated changes are not held to
+the money-path floor.
 
 Integration tests run against `docker-compose.test.yml` using Vitest:
 
