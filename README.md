@@ -1667,10 +1667,11 @@ npx @veil/wraith-cli --help
 ```
 
 ### Configuration
-By default, the CLI connects to the public Wraith instance (`https://api.wraith.veil.co`). You can point it to a self-hosted instance or a local development server by setting the `WRAITH_URL` environment variable:
+Set the target Wraith API server via `WRAITH_URL` or `--url` (there is no built-in default host; use `http://localhost:3000` for local development). You can also select a network with `WRAITH_NETWORK` or `--network <testnet|mainnet>`, and configure HTTP timeouts with `--timeout <ms>` (default `15000`). See [cli/README.md](cli/README.md) for full details.
 
 ```bash
 export WRAITH_URL="http://localhost:3000"
+export WRAITH_NETWORK="testnet"
 ```
 
 ### Commands & Examples
