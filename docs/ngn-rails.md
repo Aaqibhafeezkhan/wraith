@@ -555,7 +555,7 @@ instance can outlast that.
 
 What to do when the naira rails misbehave in production. Every command below
 assumes `WRAITH_URL`, `METRICS_SCRAPE_TOKEN`, `OPS_TOKEN`, `DATABASE_URL`,
-`LINQ_API_KEY`, and (if overridden) `LINQ_BASE_URL` are exported in your shell.
+`DIRECT_DATABASE_URL`, `LINQ_API_KEY`, and (if overridden) `LINQ_BASE_URL` are exported in your shell.
 Default `LINQ_BASE_URL` is
 `https://confidential-brianna-uselinq-52e2b233.koyeb.app`.
 
@@ -590,14 +590,14 @@ Check recent money-affecting failures without touching the database:
 
 ```bash
 curl -sS -H "Authorization: Bearer $OPS_TOKEN" \
-  "$WRAITH_URL/ops/failures?network=mainnet&limit=50"
+  "$WRAITH_URL/ops/failures?limit=50"
 ```
 
 List orders created during the outage window that have not reached a terminal
 state:
 
 ```bash
-psql "$DATABASE_URL" -c "
+psql "$DIRECT_DATABASE_URL" -c "
   SELECT 'offramp' AS rail, \"orderId\", \"publicId\", status, \"amountNGN\", \"createdAt\", \"updatedAt\"
   FROM wraith.\"OfframpOrder\"
   WHERE network = 'mainnet'
@@ -695,7 +695,8 @@ curl -sS -H "X-API-Key: $LINQ_API_KEY" \
 - For missed events on existing rows, let the periodic reconciliation sweep
   resolve them automatically (it calls the same `reconcileOfframpOrder` /
   `reconcileNgnOrder` functions the webhook uses), or trigger one bounded sweep
-  manually from a shell with `DATABASE_URL` and `LINQ_API_KEY` set:
+  manually from a checkout of this repository with `DATABASE_URL` and
+  `LINQ_API_KEY` set:
 
 ```bash
 npx ts-node -e "import { runOrderReconciliationJob } from './src/jobs/orderReconciliation'; runOrderReconciliationJob().then(r => { console.log(r); process.exit(0); });"
@@ -738,7 +739,7 @@ rate limit on it.
 List all orders currently flagged for human review:
 
 ```bash
-psql "$DATABASE_URL" -c "
+psql "$DIRECT_DATABASE_URL" -c "
   SELECT 'offramp' AS rail, \"orderId\", \"publicId\", status, \"reconciliationAttempts\", \"lastReconciledAt\", \"createdAt\"
   FROM wraith.\"OfframpOrder\"
   WHERE \"needsHuman\" = true
@@ -763,14 +764,14 @@ in [2. Dropped webhook](#2-dropped-webhook).
 
 ```bash
 # Offramp
-psql "$DATABASE_URL" -c "
+psql "$DIRECT_DATABASE_URL" -c "
   UPDATE wraith.\"OfframpOrder\"
   SET \"needsHuman\" = false, \"reconciliationAttempts\" = 0
   WHERE network = 'mainnet' AND \"orderId\" = '$ORDER_ID';
 "
 
 # Onramp or bill
-psql "$DATABASE_URL" -c "
+psql "$DIRECT_DATABASE_URL" -c "
   UPDATE wraith.\"NgnOrder\"
   SET \"needsHuman\" = false, \"reconciliationAttempts\" = 0
   WHERE network = 'mainnet' AND \"orderId\" = '$ORDER_ID';
@@ -853,7 +854,9 @@ curl -sS -H "Authorization: Bearer $METRICS_SCRAPE_TOKEN" \
     sweep temporarily by setting `ORDER_RECONCILIATION_INTERVAL_MS=0` and
     redeploying.
   - Check for a misbehaving client polling `/ngn/onramp/rate` or status routes
-    aggressively (remember: `/ngn/onramp/rate` is never cached).
+    aggressively (the naira-per-dollar part of `/ngn/onramp/rate` is kept in
+    memory for two minutes per process, so steady polling costs few provider
+    calls).
   - If legitimate user traffic is saturating the shared key, request a higher
     rate limit from Linq.
 - **If `veil_rate_limited` is spiking** with no corresponding provider `429`s:
@@ -873,7 +876,7 @@ curl -sS -H "Authorization: Bearer $METRICS_SCRAPE_TOKEN" \
   the 35s `TOTAL_BUDGET_MS` ceiling. Retries that outlast the client timeout
   (20–40s) cause clients to give up and retry on their own, multiplying load on
   an already-throttled key.
-- **Do not cache `GET /ngn/onramp/rate`** as a quick fix for rate limits. That
+- **Do not cache the response of `GET /ngn/onramp/rate`** as a quick fix for rate limits. That
   rate is locked into the order the user is about to create; serving a stale
   rate causes Linq to reject orders (`AmountStableCoin and rate do not match
   the current market rate`) — and every rejected order still starts Linq's
