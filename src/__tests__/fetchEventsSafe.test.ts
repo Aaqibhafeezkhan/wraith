@@ -189,7 +189,7 @@ describe('fetchEventsSafe — ledgers_skipped_total', () => {
     _resetMetrics()
   })
 
-  // prom-client omits a labelled series entirely until it is first observed, so
+  // @prometheus-io/client omits a labelled series entirely until it is first observed, so
   // "no skips" is the absence of the series, not a zero.
   function exposition(): Promise<string> {
     return registry.metrics()

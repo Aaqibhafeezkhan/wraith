@@ -45,7 +45,7 @@ wraith/
 
 ### Prerequisites
 
-- **Node.js 20+**
+- **Node.js 22 or 24** (`@prometheus-io/client` supports `^22 || ^24 || >=26`)
 - **Docker** (for local PostgreSQL via `docker-compose.yml`)
 
 ### Clone, configure, and run

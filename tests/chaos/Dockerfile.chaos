@@ -1,6 +1,6 @@
 # Chaos-test-only Dockerfile.
 # ─────────────────────────────
-# Uses node:20-slim (Debian) instead of the project's node:20-alpine to
+# Uses node:22-slim (Debian) instead of the project's node:22-alpine to
 # avoid the Prisma + alpine musl OpenSSL detection issue, which makes
 # `prisma db push` crash on startup with:
 #   prisma:warn Prisma failed to detect the libssl/openssl version to use,
@@ -12,7 +12,7 @@
 # which works natively on Debian. Keeps all dev deps (prisma CLI) so the
 # app's `npx prisma db push` runs without an extra install round-trip.
 
-FROM node:20-slim
+FROM node:22-slim
 
 # OpenSSL 3 runtime is needed by the Prisma query engine.
 RUN apt-get update \
