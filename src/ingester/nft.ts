@@ -68,13 +68,15 @@ export function isNftTransferEvent(raw: RawEvent): boolean {
     if (raw.topic[2].switch() !== xdr.ScValType.scvAddress()) return false;
     // An i128 value is a fungible amount, regardless of topic count. This
     // is what releases the 4-topic SAC transfer to the fungible decoder.
-    if (raw.value.switch() === xdr.ScValType.scvI128()) return false;
+    // A map is the wrapped amount of a transfer to a muxed address:
+    // { amount, to_muxed_id }.
+    const valueType = raw.value.switch();
+    if (valueType === xdr.ScValType.scvI128() || valueType === xdr.ScValType.scvMap()) return false;
     if (raw.topic.length >= 4) return true;
     // Three topics and no amount: an NFT only if the value is a token id
     // of the integer kinds this module already recognises (u32 on
     // mint/burn, u128 in a transfer topic). Anything else — void, a
     // string, a struct — is not claimed either way.
-    const valueType = raw.value.switch();
     return valueType === xdr.ScValType.scvU32() || valueType === xdr.ScValType.scvU128();
   } catch {
     return false;
