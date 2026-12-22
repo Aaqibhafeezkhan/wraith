@@ -228,6 +228,82 @@ export const providerRateLimitWaitSeconds = new Histogram({
 });
 
 /**
+ * XLM price fetches from Horizon, by outcome (#421).
+ *
+ * Every XLM quote and order depends on `usdPerCoin` in src/linq/coinPrice.ts,
+ * but that call does not go through `linqCall`, so the provider metrics above
+ * never saw it: Horizon could rate-limit this server, every XLM naira feature
+ * would stop, and the provider dashboards would look healthy. These two
+ * metrics are that call's own signal.
+ *
+ * `outcome` is the whole label set, from a fixed vocabulary:
+ *
+ *  - `success`     — a usable mid price came back
+ *  - `http_error`  — Horizon answered with a non-2xx status
+ *  - `timeout`     — our own 8s abort fired
+ *  - `unreachable` — no answer at all (DNS, connection, TLS, …)
+ *  - `bad_book`    — an answer we cannot price from: non-JSON, an empty or
+ *                    one-sided book, a crossed book, a non-numeric price
+ *  - `out_of_band` — a well-formed mid outside the sanity band
+ *
+ * Never a URL and never a price in a label: the URL is unbounded-ish and the
+ * price is a datum, and either would grow /metrics exactly when failures pile
+ * up. Counted once per fetch, not once per caller — concurrent callers share
+ * one in-flight fetch, and a cached price is not a fetch.
+ */
+export const XLM_PRICE_FETCH_OUTCOMES = [
+  "success",
+  "http_error",
+  "timeout",
+  "unreachable",
+  "bad_book",
+  "out_of_band",
+] as const;
+export type XlmPriceFetchOutcome = (typeof XLM_PRICE_FETCH_OUTCOMES)[number];
+
+export const xlmPriceFetchesTotal = new Counter({
+  name: "xlm_price_fetches_total",
+  help: "XLM price fetches from Horizon, by outcome",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+/**
+ * Time spent fetching the XLM price, failures included.
+ *
+ * Same buckets as the HTTP/provider histograms so the three overlay: the 8s
+ * fetch timeout lands in a finite bucket, and a Horizon that is getting slow
+ * is visible before it starts timing out.
+ */
+export const xlmPriceFetchDurationSeconds = new Histogram({
+  name: "xlm_price_fetch_duration_seconds",
+  help: "Time spent fetching the XLM price from Horizon, by outcome",
+  labelNames: ["outcome"] as const,
+  buckets: LATENCY_BUCKETS_SECONDS,
+  registers: [registry],
+});
+
+/** True when `value` is one of {@link XLM_PRICE_FETCH_OUTCOMES}. */
+export function isXlmPriceFetchOutcome(value: unknown): value is XlmPriceFetchOutcome {
+  return (
+    typeof value === "string" &&
+    (XLM_PRICE_FETCH_OUTCOMES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Record one XLM price fetch under a fixed outcome word.
+ *
+ * Re-checks the outcome at runtime so a cast or an untyped caller can never
+ * add a seventh label value.
+ */
+export function recordXlmPriceFetch(outcome: XlmPriceFetchOutcome, durationSeconds: number): void {
+  if (!isXlmPriceFetchOutcome(outcome)) return;
+  xlmPriceFetchesTotal.inc({ outcome });
+  xlmPriceFetchDurationSeconds.observe({ outcome }, Math.max(0, durationSeconds));
+}
+
+/**
  * Ledgers the indexer has advanced through, per network.
  *
  * The rate of this is the alert that matters: a flat

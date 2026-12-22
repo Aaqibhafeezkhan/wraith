@@ -33,6 +33,8 @@
  */
 
 import { LinqError } from "./http";
+import { recordXlmPriceFetch, type XlmPriceFetchOutcome } from "../metrics";
+import { logger } from "../logger";
 
 /** Circle's USDC on mainnet, identified by home domain rather than code. */
 const USDC_ISSUER = "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
@@ -60,8 +62,32 @@ const CACHE_MS = 15_000;
 
 let cached: { usd: number; at: number } | null = null;
 
+/**
+ * The one fetch currently in flight, shared by concurrent callers.
+ *
+ * The cache above only helps callers who arrive after a fetch has finished.
+ * On a cold cache a burst of quotes was a burst at Horizon — the same shape
+ * `ngnPerUsdCached` in src/api/ngn.ts already shares. Cleared when the fetch
+ * settles, success or failure, so a failure is never inherited by the next
+ * caller: they fetch again.
+ */
+let inFlight: Promise<number> | null = null;
+
 interface OrderBookLevel {
   price?: string;
+}
+
+/**
+ * The client-facing refusal, identical for every failure (#421).
+ *
+ * Installed apps handle this body today — status 502, and (via the fallback
+ * in src/api/errors.ts) code `provider_error`, even though the payment
+ * provider was never called. Changing that code is not part of making the
+ * failure visible to operators, so it does not change here. The outcome
+ * vocabulary below is for metrics and logs only; it never reaches a client.
+ */
+function couldNotPrice(): LinqError {
+  return new LinqError("Could not price XLM right now", 502);
 }
 
 async function fetchXlmUsd(): Promise<number> {
@@ -70,16 +96,50 @@ async function fetchXlmUsd(): Promise<number> {
     `&buying_asset_type=credit_alphanum4&buying_asset_code=USDC` +
     `&buying_asset_issuer=${USDC_ISSUER}&limit=1`;
 
+  const startedAt = Date.now();
+  // Exactly one outcome per fetch, recorded once below — not once per caller,
+  // because concurrent callers share this fetch. A failure also writes
+  // exactly one structured log line naming the outcome; no URL and no price
+  // in either, for the same bounded-cardinality reason as the metric labels.
+  const finish = (outcome: XlmPriceFetchOutcome, status?: number): void => {
+    const durationMs = Date.now() - startedAt;
+    recordXlmPriceFetch(outcome, durationMs / 1_000);
+    if (outcome !== "success") {
+      logger.warn("xlm_price.fetch_failed", {
+        outcome,
+        durationMs,
+        ...(status !== undefined ? { status } : {}),
+      });
+    }
+  };
+
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let body: { bids?: OrderBookLevel[]; asks?: OrderBookLevel[] };
   try {
-    const res = await fetch(url, { signal: controller.signal });
-    if (!res.ok) throw new LinqError("Could not price XLM right now", 502);
-    body = (await res.json()) as typeof body;
-  } catch (err) {
-    if (err instanceof LinqError) throw err;
-    throw new LinqError("Could not price XLM right now", 502);
+    let res: Response;
+    try {
+      res = await fetch(url, { signal: controller.signal });
+    } catch (err) {
+      // Our own abort is a timeout; anything else means no answer arrived.
+      // The error itself is not logged: fetch errors can embed the URL.
+      const timedOut =
+        controller.signal.aborted ||
+        (err instanceof Error && (err.name === "AbortError" || err.name === "TimeoutError"));
+      finish(timedOut ? "timeout" : "unreachable");
+      throw couldNotPrice();
+    }
+    if (!res.ok) {
+      finish("http_error", res.status);
+      throw couldNotPrice();
+    }
+    try {
+      body = (await res.json()) as typeof body;
+    } catch {
+      // A 200 we cannot parse is a book we cannot price from.
+      finish("bad_book");
+      throw couldNotPrice();
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -90,13 +150,16 @@ async function fetchXlmUsd(): Promise<number> {
   // One side empty means nobody is quoting, which is not a price. A crossed
   // book (bid above ask) means the data is wrong, whatever it says.
   if (!Number.isFinite(bid) || !Number.isFinite(ask) || bid <= 0 || ask <= 0 || bid > ask) {
-    throw new LinqError("Could not price XLM right now", 502);
+    finish("bad_book");
+    throw couldNotPrice();
   }
 
   const mid = (bid + ask) / 2;
   if (mid < MIN_XLM_USD || mid > MAX_XLM_USD) {
-    throw new LinqError("Could not price XLM right now", 502);
+    finish("out_of_band");
+    throw couldNotPrice();
   }
+  finish("success");
   return mid;
 }
 
@@ -109,12 +172,25 @@ export async function usdPerCoin(coin: "xlm" | "usdc"): Promise<number> {
   const now = Date.now();
   if (cached && now - cached.at < CACHE_MS) return cached.usd;
 
-  const usd = await fetchXlmUsd();
-  cached = { usd, at: now };
-  return usd;
+  // One fetch for a burst, not one per caller — see `inFlight` above.
+  if (inFlight) return inFlight;
+
+  inFlight = fetchXlmUsd()
+    .then((usd) => {
+      cached = { usd, at: Date.now() };
+      return usd;
+    })
+    .finally(() => {
+      // Failures are not cached, and neither is the promise that carried
+      // one: the next caller fetches again rather than inheriting the error.
+      inFlight = null;
+    });
+
+  return inFlight;
 }
 
 /** Test seam. Production never clears this; the TTL does. */
 export function __clearCoinPriceCache(): void {
   cached = null;
+  inFlight = null;
 }
