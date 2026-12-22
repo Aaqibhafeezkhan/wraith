@@ -17,7 +17,7 @@ import { createApp } from "../api";
 import {
   attemptDelivery,
   enqueueDeliveries,
-  processDueRetries,
+  runRetrySweep,
 } from "../workers/webhooks";
 import type { TransferEvent } from "../events";
 
@@ -35,6 +35,8 @@ jest.mock("../db", () => ({
       findUnique: jest.fn(),
       findMany: jest.fn().mockResolvedValue([]),
       update: jest.fn(),
+      updateMany: jest.fn().mockResolvedValue({ count: 1 }),
+      deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
       count: jest.fn().mockResolvedValue(0),
     },
     $transaction: jest.fn(async (ops: Promise<unknown>[]) => Promise.all(ops)),
@@ -454,23 +456,28 @@ describe("Outbound webhook delivery worker", () => {
     });
   });
 
-  describe("processDueRetries", () => {
-    it("queries due pending deliveries with attempts > 0 and dispatches attemptDelivery", async () => {
-      prisma.webhookDelivery.findMany.mockResolvedValueOnce([{ id: 42 }]);
+  describe("runRetrySweep", () => {
+    it("queries due retries and stranded first attempts and dispatches attemptDelivery", async () => {
+      prisma.webhookDelivery.findMany.mockResolvedValueOnce([
+        { id: 42, nextRetryAt: new Date("2025-01-01T00:00:00.000Z") },
+      ]);
       prisma.webhookDelivery.findUnique.mockResolvedValueOnce(
         makeDelivery({ id: 42, attempts: 1 })
       );
       prisma.webhookDelivery.update.mockResolvedValueOnce({});
       fetchMock.mockResolvedValueOnce({ ok: true, status: 200 });
 
-      await processDueRetries();
+      await runRetrySweep();
       await new Promise((r) => setImmediate(r));
 
       expect(prisma.webhookDelivery.findMany).toHaveBeenCalledWith({
         where: {
           status: "pending",
           nextRetryAt: { lte: expect.any(Date) },
-          attempts: { gt: 0 },
+          OR: [
+            { attempts: { gt: 0 } },
+            { attempts: 0, createdAt: { lte: expect.any(Date) } },
+          ],
         },
         take: 50,
         orderBy: { nextRetryAt: "asc" },
@@ -478,11 +485,10 @@ describe("Outbound webhook delivery worker", () => {
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
-    it("catches DB errors without crashing", async () => {
+    it("passes a database error to the timer, which logs it", async () => {
       prisma.webhookDelivery.findMany.mockRejectedValueOnce(new Error("db down"));
 
-      await expect(processDueRetries()).resolves.toBeUndefined();
-      expect(errorSpy).toHaveBeenCalled();
+      await expect(runRetrySweep()).rejects.toThrow("db down");
     });
   });
 });
