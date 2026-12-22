@@ -203,43 +203,50 @@ export async function apiRequest(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-  let response;
   try {
-    response = await fetchImpl(url, {
-      ...options,
-      headers,
-      signal: controller.signal,
-    });
-  } catch (err) {
-    if (controller.signal.aborted || err?.name === 'AbortError') {
-      throw new TimeoutError(baseUrl, timeoutMs);
+    let response;
+    try {
+      response = await fetchImpl(url, {
+        ...options,
+        headers,
+        signal: controller.signal,
+      });
+    } catch (err) {
+      if (controller.signal.aborted || err?.name === 'AbortError') {
+        throw new TimeoutError(baseUrl, timeoutMs);
+      }
+      throw new NetworkError(baseUrl, err);
     }
-    throw new NetworkError(baseUrl, err);
+
+    if (!response.ok) {
+      let errText = response.statusText || `HTTP ${response.status}`;
+      let errJson = null;
+      try {
+        errJson = await response.json();
+        if (errJson && typeof errJson.error === 'string' && errJson.error.trim() !== '') {
+          errText = errJson.error;
+        } else if (errJson && typeof errJson.message === 'string' && errJson.message.trim() !== '') {
+          errText = errJson.message;
+        }
+      } catch {
+        // Non-JSON error body; keep statusText fallback.
+      }
+
+      throw new ApiError(response.status, errText, {
+        code: errJson?.code,
+        retryAfterSeconds: parseRetryAfter(response, errJson),
+      });
+    }
+
+    try {
+      return await response.json();
+    } catch (err) {
+      if (controller.signal.aborted) throw new TimeoutError(baseUrl, timeoutMs);
+      throw err;
+    }
   } finally {
     clearTimeout(timer);
   }
-
-  if (!response.ok) {
-    let errText = response.statusText || `HTTP ${response.status}`;
-    let errJson = null;
-    try {
-      errJson = await response.json();
-      if (errJson && typeof errJson.error === 'string' && errJson.error.trim() !== '') {
-        errText = errJson.error;
-      } else if (errJson && typeof errJson.message === 'string' && errJson.message.trim() !== '') {
-        errText = errJson.message;
-      }
-    } catch {
-      // Non-JSON error body; keep statusText fallback.
-    }
-
-    throw new ApiError(response.status, errText, {
-      code: errJson?.code,
-      retryAfterSeconds: parseRetryAfter(response, errJson),
-    });
-  }
-
-  return await response.json();
 }
 
 export function truncate(str, startLength = 6, endLength = 6) {

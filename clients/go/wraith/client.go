@@ -14,7 +14,6 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -67,25 +66,15 @@ func New(baseURL string, opts ...Option) *Client {
 type APIError struct {
 	// StatusCode is the HTTP status code of the response.
 	StatusCode int
-	// Code is the API's stable machine-readable "code" field, or empty when absent.
-	Code string
 	// Message is the API's "error" field, or the raw body when absent.
 	Message string
-	// RetryAfter is the parsed Retry-After header duration, when present.
-	RetryAfter time.Duration
 }
 
 func (e *APIError) Error() string {
-	switch {
-	case e.Code != "" && e.Message != "":
-		return fmt.Sprintf("wraith: api error %d (%s): %s", e.StatusCode, e.Code, e.Message)
-	case e.Code != "":
-		return fmt.Sprintf("wraith: api error %d (%s)", e.StatusCode, e.Code)
-	case e.Message != "":
+	if e.Message != "" {
 		return fmt.Sprintf("wraith: api error %d: %s", e.StatusCode, e.Message)
-	default:
-		return fmt.Sprintf("wraith: api error %d", e.StatusCode)
 	}
+	return fmt.Sprintf("wraith: api error %d", e.StatusCode)
 }
 
 // Get performs a GET against path (e.g. "/transfers/incoming/GABC"), attaching
@@ -119,13 +108,7 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values, out any
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, code := parseErrorBody(body)
-		return &APIError{
-			StatusCode: resp.StatusCode,
-			Code:       code,
-			Message:    msg,
-			RetryAfter: parseRetryAfter(resp.Header.Get("Retry-After")),
-		}
+		return &APIError{StatusCode: resp.StatusCode, Message: errorMessage(body)}
 	}
 
 	if out != nil {
@@ -136,40 +119,14 @@ func (c *Client) Get(ctx context.Context, path string, query url.Values, out any
 	return nil
 }
 
-// parseErrorBody extracts the API's {"error": "...", "code": "..."} fields.
-// When the body is not a JSON object or omits "error", message falls back to
-// the trimmed raw body; code is left empty when absent.
-func parseErrorBody(body []byte) (message, code string) {
+// errorMessage extracts the API's {"error": "..."} field, falling back to the
+// trimmed raw body.
+func errorMessage(body []byte) string {
 	var parsed struct {
 		Error string `json:"error"`
-		Code  string `json:"code"`
 	}
-	if json.Unmarshal(body, &parsed) == nil {
-		code = parsed.Code
-		if parsed.Error != "" {
-			return parsed.Error, code
-		}
+	if json.Unmarshal(body, &parsed) == nil && parsed.Error != "" {
+		return parsed.Error
 	}
-	return strings.TrimSpace(string(body)), code
-}
-
-// parseRetryAfter parses an HTTP Retry-After header value, supporting both
-// delay-seconds and HTTP-date formats. Returns 0 when absent or invalid.
-func parseRetryAfter(v string) time.Duration {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return 0
-	}
-	if secs, err := strconv.Atoi(v); err == nil {
-		if secs > 0 {
-			return time.Duration(secs) * time.Second
-		}
-		return 0
-	}
-	if t, err := http.ParseTime(v); err == nil {
-		if d := time.Until(t); d > 0 {
-			return d
-		}
-	}
-	return 0
+	return strings.TrimSpace(string(body))
 }

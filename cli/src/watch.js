@@ -89,6 +89,7 @@ export function createWatchSession({
         currentSocket = null;
       }
       const reasonStr = reason ? reason.toString() : '';
+      if (code === 1008) stopped = true; // refused by the server: trying again cannot help
       onClose({ code, reason: reasonStr, willReconnect: !stopped });
 
       if (!stopped) {
