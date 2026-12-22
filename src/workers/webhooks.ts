@@ -56,7 +56,7 @@ export function matchesFilter(
  * POST the payload to the subscriber's URL and update the delivery row.
  * Schedules a retry if the attempt fails and attempts < MAX_ATTEMPTS.
  */
-async function attemptDelivery(deliveryId: number): Promise<void> {
+export async function attemptDelivery(deliveryId: number): Promise<void> {
   const delivery = await prisma.webhookDelivery.findUnique({
     where: { id: deliveryId },
     include: { subscription: true },
@@ -136,7 +136,7 @@ async function attemptDelivery(deliveryId: number): Promise<void> {
  * Called on every new transfer. Finds matching active subscriptions and
  * creates WebhookDelivery rows, then fires the first attempt immediately.
  */
-async function enqueueDeliveries(transfer: TransferEvent): Promise<void> {
+export async function enqueueDeliveries(transfer: TransferEvent): Promise<void> {
   const subscriptions = await prisma.webhookSubscription.findMany({
     where: { active: true },
   });
@@ -176,32 +176,38 @@ async function enqueueDeliveries(transfer: TransferEvent): Promise<void> {
 
 // ─── Retry loop ───────────────────────────────────────────────────────────────
 /**
+ * Finds pending deliveries whose nextRetryAt has passed and reattempts them.
+ */
+export async function processDueRetries(): Promise<void> {
+  try {
+    const due = await prisma.webhookDelivery.findMany({
+      where: {
+        status:      "pending",
+        nextRetryAt: { lte: new Date() },
+        attempts:    { gt: 0 }, // attempts=0 rows are handled by enqueueDeliveries
+      },
+      take: 50,
+      orderBy: { nextRetryAt: "asc" },
+    });
+
+    for (const delivery of due) {
+      attemptDelivery(delivery.id).catch((e) =>
+        console.error(`[webhooks] Retry ${delivery.id} error:`, e)
+      );
+    }
+  } catch (err) {
+    console.error("[webhooks] Retry loop error:", err);
+  }
+}
+
+/**
  * Polls the DB for pending deliveries whose nextRetryAt has passed and
  * reattempts them. Runs every RETRY_POLL_MS milliseconds.
  */
 async function retryLoop(): Promise<void> {
   while (true) {
     await new Promise((r) => setTimeout(r, RETRY_POLL_MS));
-
-    try {
-      const due = await prisma.webhookDelivery.findMany({
-        where: {
-          status:      "pending",
-          nextRetryAt: { lte: new Date() },
-          attempts:    { gt: 0 }, // attempts=0 rows are handled by enqueueDeliveries
-        },
-        take: 50,
-        orderBy: { nextRetryAt: "asc" },
-      });
-
-      for (const delivery of due) {
-        attemptDelivery(delivery.id).catch((e) =>
-          console.error(`[webhooks] Retry ${delivery.id} error:`, e)
-        );
-      }
-    } catch (err) {
-      console.error("[webhooks] Retry loop error:", err);
-    }
+    await processDueRetries();
   }
 }
 
