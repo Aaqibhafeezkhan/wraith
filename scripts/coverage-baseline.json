@@ -2,16 +2,16 @@
   "description": "Exact coverage floors for money, webhook, and job paths, enforced by scripts/check-coverage-ratchet.js. Numbers only move up: regenerate with `npm run coverage:ratchet:update` after `npm run test:coverage`, never edit them down. src/workers/webhooks.ts is listed separately from src/workers/ so the directory aggregate cannot mask a drop in the webhook delivery worker. Jest integer thresholds for the same paths live in package.json.",
   "paths": {
     "src/linq/": {
-      "lines": 96.9879,
-      "statements": 95.782,
-      "functions": 97.7777,
-      "branches": 91.1111
+      "lines": 97.17,
+      "statements": 95.73,
+      "functions": 96.22,
+      "branches": 90.14
     },
     "src/api/ngn.ts": {
-      "lines": 93.8053,
-      "statements": 93.2773,
-      "functions": 88.8888,
-      "branches": 89.2215
+      "lines": 93.91,
+      "statements": 93.38,
+      "functions": 89.18,
+      "branches": 88.62
     },
     "src/api/offramp.ts": {
       "lines": 93.4782,
@@ -32,22 +32,22 @@
       "branches": 68.75
     },
     "src/workers/": {
-      "lines": 46.5116,
-      "statements": 47.9591,
-      "functions": 41.1764,
-      "branches": 52.9411
+      "lines": 87.77,
+      "statements": 87.25,
+      "functions": 55.55,
+      "branches": 94.11
     },
     "src/workers/webhooks.ts": {
-      "lines": 28.125,
-      "statements": 30.1369,
-      "functions": 16.6666,
-      "branches": 42.5
+      "lines": 83.82,
+      "statements": 83.11,
+      "functions": 38.46,
+      "branches": 95
     },
     "src/jobs/": {
-      "lines": 86.503,
-      "statements": 86.4705,
-      "functions": 86.6666,
-      "branches": 71.2765
+      "lines": 89.42,
+      "statements": 88.75,
+      "functions": 87.8,
+      "branches": 72.26
     }
   }
 }

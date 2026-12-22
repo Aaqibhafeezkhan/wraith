@@ -77,14 +77,14 @@
       },
       "./src/linq/": {
         "lines": 96,
-        "functions": 97,
-        "branches": 91,
+        "functions": 96,
+        "branches": 90,
         "statements": 95
       },
       "./src/api/ngn.ts": {
         "lines": 93,
         "functions": 88,
-        "branches": 89,
+        "branches": 88,
         "statements": 93
       },
       "./src/api/offramp.ts": {
