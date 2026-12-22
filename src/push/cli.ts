@@ -28,12 +28,13 @@ Options for list:
   --network <net>      Target network: testnet | mainnet (default: STELLAR_NETWORK).
 `;
 
-function jsonTrim(s: string): string {
+/** Remove the spaces and the quotes a shell may leave around a JSON argument. */
+export function jsonTrim(s: string): string {
   return s.trim().replace(/^['"]+|['"]+$/g, "");
 }
 
 /** Resolve `--network`, rejecting typos instead of silently using the default. */
-function cliNetwork(args: Record<string, string | number | boolean>): Network {
+export function cliNetwork(args: Record<string, string | number | boolean>): Network {
   if (args.network === undefined) return currentNetwork();
   const value = args.network === true ? null : parseNetwork(String(args.network));
   if (value === null) {
@@ -41,6 +42,23 @@ function cliNetwork(args: Record<string, string | number | boolean>): Network {
     throw new Error(`--network must be "testnet" or "mainnet" (got ${shown}).`);
   }
   return value;
+}
+
+/** How many tickets `list` shows when `--limit` is not given. */
+export const DEFAULT_LIST_LIMIT = 20;
+
+/**
+ * Read `--limit` for `list`: a whole number of 1 or more.
+ *
+ * Missing means the default. Anything else is an error, not the default: with
+ * `--limit unlimited` the text used to go to the database query as it was.
+ */
+export function listLimit(args: Record<string, string | number | boolean>): number {
+  const value = args.limit;
+  if (value === undefined) return DEFAULT_LIST_LIMIT;
+  if (typeof value === "number" && Number.isSafeInteger(value) && value >= 1) return value;
+  const shown = value === true ? "(missing value)" : JSON.stringify(value);
+  throw new Error(`--limit must be a whole number of 1 or more (got ${shown}).`);
 }
 
 /** A token is only ever printed as a hash prefix. */
@@ -105,8 +123,8 @@ async function cmdSend(args: Record<string, string | number | boolean>): Promise
   }
 }
 
-async function cmdList(args: Record<string, string | number | boolean>): Promise<void> {
-  const limit = (args["limit"] as number) || 20;
+export async function cmdList(args: Record<string, string | number | boolean>): Promise<void> {
+  const limit = listLimit(args);
   const network = cliNetwork(args);
   const tickets = await prisma.pushTicket.findMany({
     where: { network },
