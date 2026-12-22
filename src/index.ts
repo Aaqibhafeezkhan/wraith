@@ -10,6 +10,7 @@ import { attachGraphQLSubscriptions, SUBSCRIPTIONS_PATH } from "./graphql/subscr
 import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
+import { startStuckOrdersGaugeJob } from "./jobs/stuckOrdersGauge";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks } from "./network";
@@ -245,6 +246,7 @@ async function main() {
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
   let stopOhlcRefreshWorker: (() => void) | undefined;
+  let stopStuckOrdersGauge: (() => void) | undefined;
   // Declared before the shutdown handler, not where it is started further
   // down: a signal that arrives in between would otherwise hit a variable that
   // does not exist yet, and the handler would throw instead of shutting down.
@@ -252,6 +254,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
     stopOhlcRefreshWorker?.();
+    stopStuckOrdersGauge?.();
     pushScheduler?.stop();
     await prisma.$disconnect();
     process.exit(0);
@@ -308,6 +311,9 @@ async function main() {
 
   // The webhook is the fast path; this catches orders whose event never arrived.
   startOrderReconciliationJob();
+
+  // Periodic gauge of non-terminal orders by rail and age bucket (#274).
+  stopStuckOrdersGauge = startStuckOrdersGaugeJob()?.stop;
 
   // The Discord roles bot. A no-op unless DISCORD_* is configured, and nothing
   // it does is awaited here: a broken bot must not hold up the service.

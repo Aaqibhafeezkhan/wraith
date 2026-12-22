@@ -387,7 +387,12 @@ export function recordSubscriptionEventDropped(channel: SubscriptionChannel): vo
 }
 
 /** The money-moving rails, as a finite label set. */
-export type OrderRail = "offramp" | "onramp" | "bills";
+export const ORDER_RAILS = ["offramp", "onramp", "bills"] as const;
+export type OrderRail = (typeof ORDER_RAILS)[number];
+
+/** Fixed age buckets for non-terminal orders, as a finite label set. */
+export const ORDER_AGE_BUCKETS = ["lt_1h", "lt_24h", "gte_24h"] as const;
+export type OrderAgeBucket = (typeof ORDER_AGE_BUCKETS)[number];
 
 /** Terminal endings the provider uses, normalised to one word each. */
 export type OrderTerminalStatus =
@@ -475,6 +480,37 @@ export function recordOrderTerminal(rail: OrderRail, status: string): void {
   const terminal = terminalStatusOf(status);
   if (!terminal) return;
   ordersTerminalTotal.inc({ rail, status: terminal });
+}
+
+/**
+ * Orders currently in a non-terminal state, by rail and age bucket.
+ *
+ * Refreshed on a timer (src/jobs/stuckOrdersGauge.ts) rather than per scrape
+ * so `GET /metrics` never queries the database. Labels are drawn from two
+ * fixed, small sets — {@link ORDER_RAILS} and {@link ORDER_AGE_BUCKETS} — so
+ * cardinality is bounded at 9 series regardless of order volume.
+ */
+export const ordersNonTerminal = new Gauge({
+  name: "orders_non_terminal",
+  help: "Orders currently in a non-terminal state, by rail and age bucket",
+  labelNames: ["rail", "age_bucket"] as const,
+  registers: [registry],
+});
+
+/**
+ * Update every `(rail, age_bucket)` series of {@link ordersNonTerminal}.
+ *
+ * Always writes all 9 combinations so a bucket whose last stuck order just
+ * settled drops back to zero instead of retaining a stale non-zero value.
+ */
+export function setOrdersNonTerminal(
+  counts: Record<OrderRail, Record<OrderAgeBucket, number>>,
+): void {
+  for (const rail of ORDER_RAILS) {
+    for (const age_bucket of ORDER_AGE_BUCKETS) {
+      ordersNonTerminal.set({ rail, age_bucket }, counts[rail]?.[age_bucket] ?? 0);
+    }
+  }
 }
 
 /**
