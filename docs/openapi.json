@@ -2201,8 +2201,7 @@
                     },
                     "reason": {
                       "type": "string",
-                      "description": "Why the answer is stale. Present only alongside `stale`.",
-                      "example": "Linq is unreachable; this is our last known status"
+                      "description": "Why the answer is stale. Present only alongside `stale`."
                     }
                   },
                   "required": [
@@ -2896,8 +2895,7 @@
                     },
                     "reason": {
                       "type": "string",
-                      "description": "Why the answer is stale. Present only alongside `stale`.",
-                      "example": "Linq is unreachable; this is our last known status"
+                      "description": "Why the answer is stale. Present only alongside `stale`."
                     }
                   },
                   "required": [

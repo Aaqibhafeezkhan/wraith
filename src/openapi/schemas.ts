@@ -1409,7 +1409,6 @@ export const ngnOnrampOrderStatusResponseSchema = z.object({
   }),
   reason: z.string().optional().openapi({
     description: "Why the answer is stale. Present only alongside `stale`.",
-    example: "Linq is unreachable; this is our last known status",
   }),
 });
 
@@ -1520,7 +1519,6 @@ export const ngnBillStatusResponseSchema = z.object({
   }),
   reason: z.string().optional().openapi({
     description: "Why the answer is stale. Present only alongside `stale`.",
-    example: "Linq is unreachable; this is our last known status",
   }),
 });
 

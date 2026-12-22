@@ -1447,10 +1447,7 @@ export interface paths {
                              * @enum {boolean}
                              */
                             stale?: true;
-                            /**
-                             * @description Why the answer is stale. Present only alongside `stale`.
-                             * @example Linq is unreachable; this is our last known status
-                             */
+                            /** @description Why the answer is stale. Present only alongside `stale`. */
                             reason?: string;
                         };
                     };
@@ -1933,10 +1930,7 @@ export interface paths {
                              * @enum {boolean}
                              */
                             stale?: true;
-                            /**
-                             * @description Why the answer is stale. Present only alongside `stale`.
-                             * @example Linq is unreachable; this is our last known status
-                             */
+                            /** @description Why the answer is stale. Present only alongside `stale`. */
                             reason?: string;
                         };
                     };
