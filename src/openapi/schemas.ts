@@ -600,7 +600,11 @@ export const readyzQuerySchema = z.object({
 
 export const popularAssetsQuerySchema = z.object({
   ...withNetwork,
-  window: z.enum(["1h", "24h", "7d"]).default("24h"),
+  window: z
+    .enum(["1h", "24h", "7d"], {
+      error: "window must be one of: 1h, 24h, 7d",
+    })
+    .default("24h"),
   by: z.enum(["transfers", "volume"]).default("transfers"),
   limit: queryIntWithDefault(20, { min: 1, max: 100, description: "Page size" }),
   offset: queryIntWithDefault(0, { min: 0, description: "Pagination offset" }),
