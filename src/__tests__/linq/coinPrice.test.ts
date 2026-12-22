@@ -350,6 +350,35 @@ describe("xlm price fetch metrics, logging and sharing (#421)", () => {
     expect(failureLogs()[0]).toMatchObject({ outcome: "timeout" });
   });
 
+  it("counts a body that stalls until the 8s abort as timeout, not bad_book", async () => {
+    jest.useFakeTimers();
+    try {
+      // Headers arrive with a 200; the body never does.
+      (global.fetch as jest.Mock).mockImplementation(
+        async (_url: string, init?: { signal?: AbortSignal }) => ({
+          ok: true,
+          status: 200,
+          json: () =>
+            new Promise((_resolve, reject) => {
+              init?.signal?.addEventListener("abort", () =>
+                reject(new DOMException("The operation was aborted.", "AbortError")),
+              );
+            }),
+        }),
+      );
+      const refusal = expect(usdPerCoin("xlm")).rejects.toThrow(/price XLM/i);
+      await jest.advanceTimersByTimeAsync(8_000);
+      await refusal;
+    } finally {
+      jest.useRealTimers();
+    }
+
+    expect(await fetchCount("timeout")).toBe(1);
+    expect(await fetchCount("bad_book")).toBeUndefined();
+    expect(failureLogs()).toHaveLength(1);
+    expect(failureLogs()[0]).toMatchObject({ outcome: "timeout" });
+  });
+
   it("shares one in-flight fetch among five concurrent callers on a cold cache", async () => {
     let release!: (value: unknown) => void;
     (global.fetch as jest.Mock).mockImplementation(

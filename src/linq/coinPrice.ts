@@ -135,17 +135,19 @@ async function fetchXlmUsd(): Promise<number> {
     }
     try {
       body = (await res.json()) as typeof body;
-    } catch {
-      // A 200 we cannot parse is a book we cannot price from.
-      finish("bad_book");
+    } catch (err) {
+      // The 8s abort also covers the body: headers can arrive and the rest not.
+      // Only a body that is not JSON is a bad book.
+      const notJson = (err as Error | undefined)?.name === "SyntaxError";
+      finish(controller.signal.aborted ? "timeout" : notJson ? "bad_book" : "unreachable");
       throw couldNotPrice();
     }
   } finally {
     clearTimeout(timer);
   }
 
-  const bid = Number(body.bids?.[0]?.price);
-  const ask = Number(body.asks?.[0]?.price);
+  const bid = Number(body?.bids?.[0]?.price);
+  const ask = Number(body?.asks?.[0]?.price);
 
   // One side empty means nobody is quoting, which is not a price. A crossed
   // book (bid above ask) means the data is wrong, whatever it says.
