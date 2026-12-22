@@ -132,8 +132,8 @@ describe("fungible events are not claimed as NFTs", () => {
   });
 
   it("leaves the transfer predicate meaning exactly what it did", () => {
-    // `isNftTransferEvent` is still the four-topic test; the split in
-    // `processEventBatch` depends on the broader one, not this.
+    // `isNftTransferEvent` is still transfer-only (by value, #364); the
+    // split in `processEventBatch` depends on the broader one, not this.
     expect(isNftTransferEvent(mintEvent())).toBe(false);
     expect(isNftTransferEvent(transferEvent())).toBe(true);
   });

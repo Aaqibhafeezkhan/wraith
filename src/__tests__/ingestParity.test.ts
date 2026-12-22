@@ -142,6 +142,7 @@ import * as batch from "../indexer/batch";
 import { pollParallel } from "../indexer/parallel";
 import { createLoopState, ingestWindow, type LoopState } from "../indexer";
 import { _resetMetrics, eventsSkippedTotal, registry } from "../metrics";
+import { transferEmitter, type TransferEvent } from "../events";
 
 // ─── Fixtures (all strkeys built from raw bytes, so valid by construction) ────
 const contract = (n: number) => StrKey.encodeContract(Buffer.alloc(32, n));
@@ -302,6 +303,54 @@ describe("ingest path parity", () => {
     expect(drifted.nftTransfers).not.toEqual(singleSnap.nftTransfers);
     expect(drifted.summaries).not.toEqual(singleSnap.summaries);
     expect(drifted).not.toEqual(singleSnap);
+  });
+
+  it("a 4-topic SAC transfer reaches TokenTransfer, account summaries and the transfer stream, not NftTransfer (#364)", async () => {
+    // CAP-67 SAC layout: [transfer, from, to, String(asset)], value i128.
+    // Topic count alone used to route this to the NFT path, so the amount
+    // never reached a summary and subscribers never saw the transfer.
+    // The 3-topic NFT beside it (token id in the value) is the reverse
+    // layout and must stay an NFT.
+    const sac = ev(SAC_A, 20, [sym("transfer"), addr(ALICE), addr(BOB), nativeToScVal("native", { type: "string" })], i128(250n));
+    const nft = ev(NFT_C, 21, [sym("transfer"), addr(ALICE), addr(BOB)], nativeToScVal(9, { type: "u32" }));
+
+    const emitted: TransferEvent[] = [];
+    const onTransfer = (e: TransferEvent) => emitted.push(e);
+    transferEmitter.on("transfer:new", onTransfer);
+    try {
+      const result = await batch.processEventBatch([sac, nft], {
+        network: "testnet",
+        knownLpPools: new Set<string>(),
+      });
+
+      expect(result.fungibleInserted).toBe(1);
+      expect(result.nftInserted).toBe(1);
+
+      const transfers = [...mockStore.transfers.values()];
+      expect(transfers).toHaveLength(1);
+      expect(transfers[0]).toMatchObject({
+        eventId: sac.id,
+        contractId: SAC_A,
+        eventType: "transfer",
+        fromAddress: ALICE,
+        toAddress: BOB,
+        amount: "250",
+      });
+
+      const nfts = [...mockStore.nftTransfers.values()];
+      expect(nfts).toHaveLength(1);
+      expect(nfts[0]).toMatchObject({ eventId: nft.id, contractId: NFT_C, tokenId: "9" });
+
+      // Account summaries see the SAC amount on both sides.
+      expect(mockStore.summaries.get(`${ALICE}:${SAC_A}`)).toEqual({ received: 0n, sent: 250n, txCount: 1 });
+      expect(mockStore.summaries.get(`${BOB}:${SAC_A}`)).toEqual({ received: 250n, sent: 0n, txCount: 1 });
+
+      // And the live transfer stream carries it, exactly once.
+      expect(emitted).toHaveLength(1);
+      expect(emitted[0]).toMatchObject({ eventId: sac.id, amount: "250", network: "testnet" });
+    } finally {
+      transferEmitter.off("transfer:new", onTransfer);
+    }
   });
 
   it("events_skipped_total carries network: a testnet batch and a mainnet batch produce separate series (#445)", async () => {
