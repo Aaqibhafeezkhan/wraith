@@ -59,6 +59,15 @@ for sub in subs.subscriptions:
 client.close()  # or use the client as a context manager
 ```
 
+## Errors
+
+Non-2xx responses raise `WraithAPIError` with the following attributes:
+
+- `status_code` (`int`) — HTTP status code of the response.
+- `code` (`Optional[str]`) — stable machine-readable `code` from the JSON body (`None` when absent).
+- `message` (`str`) — human-readable `error` from the JSON body, trimmed raw body, or `HTTP <status_code>`.
+- `retry_after` (`Optional[int]`) — seconds from the `Retry-After` header (e.g. on `429`), or `None` when absent.
+
 ## Coverage
 
 What the Python client reaches today, against the whole API. `✅` the group in
@@ -84,7 +93,7 @@ The full table — every client, and why each gap is open or deliberate — is
 that row in the same PR.
 
 Every method here reads the deployment's default network: there is no way to ask
-for the other one (#411), and the error code the API returns is dropped (#410).
+for the other one (#411).
 
 All responses are returned as typed dataclasses (`Transfer`, `TransferPage`,
 `AccountSummary`, `AssetHolding`, `PopularAssets`, `PopularAsset`, `Status`,

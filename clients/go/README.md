@@ -126,6 +126,15 @@ balance can differ from the on-chain balance.
 
 Options: `wraith.WithHTTPClient(*http.Client)` and `wraith.WithHeader(k, v)`.
 
+## Errors
+
+Non-2xx responses return `*wraith.APIError` with the following fields:
+
+- `StatusCode` (`int`) — HTTP status code of the response.
+- `Code` (`string`) — stable machine-readable `code` from the JSON body (empty when absent).
+- `Message` (`string`) — human-readable `error` from the JSON body, or the trimmed raw body.
+- `RetryAfter` (`time.Duration`) — parsed `Retry-After` header duration (e.g. on `429`), or `0` when absent.
+
 ## Coverage
 
 What the Go client reaches today, against the whole API. `✅` the group in full,
@@ -151,9 +160,9 @@ The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-Two per-client gaps sit outside that table because they are about how the calls
+One per-client gap sits outside that table because it is about how the calls
 behave, not which routes exist: the client cannot select a network or filter a
-summary (#412), and it drops the API's error code (#410).
+summary (#412).
 
 ## Development
 

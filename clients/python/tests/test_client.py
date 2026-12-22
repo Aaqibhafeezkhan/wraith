@@ -399,7 +399,103 @@ def test_api_error_raises(client):
         client.incoming_transfers("GBAD")
 
     assert exc.value.status_code == 500
+    assert exc.value.code is None
+    assert exc.value.retry_after is None
     assert "boom" in str(exc.value)
+
+
+@responses.activate
+def test_api_error_with_code(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json={"error": "Unknown network", "code": "invalid_network"},
+        status=400,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 400
+    assert exc.value.code == "invalid_network"
+    assert exc.value.message == "Unknown network"
+    assert exc.value.retry_after is None
+    assert "invalid_network" in str(exc.value)
+
+
+@responses.activate
+def test_api_error_without_code_is_none(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json={"error": "something failed"},
+        status=500,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 500
+    assert exc.value.code is None
+    assert exc.value.message == "something failed"
+    assert exc.value.retry_after is None
+
+
+@responses.activate
+def test_api_error_429_with_retry_after(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json={"error": "Too many requests", "code": "veil_rate_limited"},
+        headers={"Retry-After": "45"},
+        status=429,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 429
+    assert exc.value.code == "veil_rate_limited"
+    assert exc.value.message == "Too many requests"
+    assert exc.value.retry_after == 45
+
+
+@responses.activate
+def test_api_error_html_proxy_page(client):
+    html = "<html><body><h1>502 Bad Gateway</h1></body></html>"
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        body=html,
+        content_type="text/html; charset=utf-8",
+        status=502,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 502
+    assert exc.value.code is None
+    assert exc.value.retry_after is None
+    assert exc.value.message == html
+
+
+@responses.activate
+def test_api_error_json_array_body(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json=["unexpected", "error"],
+        status=400,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 400
+    assert exc.value.code is None
+    assert exc.value.retry_after is None
+    assert exc.value.message == '["unexpected", "error"]'
 
 
 def test_base_url_required():
