@@ -2170,6 +2170,10 @@ export interface paths {
                             };
                             /** @enum {string} */
                             status: "healthy" | "degraded";
+                            rails: {
+                                /** @description True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works. */
+                                configured: boolean;
+                            };
                             dependencies: {
                                 name: string;
                                 /** @enum {string} */
@@ -2700,7 +2704,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export transfers to CSV */
+        /**
+         * Export transfers to CSV
+         * @description Streams up to 10,000 transfers for the address as CSV, read in batches. When more rows match than the cap, the response carries X-Truncated: true and X-Row-Limit: 10000 so the file never silently stops short.
+         */
         get: {
             parameters: {
                 query?: {
@@ -2731,6 +2738,10 @@ export interface paths {
                 /** @description CSV export */
                 200: {
                     headers: {
+                        /** @description Present as `true` only when the 10,000-row cap cut the result */
+                        "X-Truncated"?: "true";
+                        /** @description The row cap the result was cut at; present only with X-Truncated */
+                        "X-Row-Limit"?: number;
                         [name: string]: unknown;
                     };
                     content: {

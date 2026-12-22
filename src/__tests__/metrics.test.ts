@@ -288,6 +288,36 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.body.last_indexed_ledger).toBe(1000);
       expect(res.body.lastIndexedLedger).toBe(1000);
     });
+
+    // #283: whether the money rails are configured, as its own field —
+    // separate from indexer health (`networks`, lag) and from the observed
+    // dependency outcomes. Configuration only: no provider call is made.
+    it.each([
+      ["configured", "test-key", true],
+      ["unconfigured", undefined, false],
+    ])("reports rails %s without calling the provider", async (_label, key, configured) => {
+      const originalKey = process.env.LINQ_API_KEY;
+      if (key === undefined) delete process.env.LINQ_API_KEY;
+      else process.env.LINQ_API_KEY = key;
+      const fetchSpy = jest.fn();
+      const originalFetch = global.fetch;
+      global.fetch = fetchSpy as never;
+      try {
+        const res = await request(app).get("/status");
+
+        expect(res.status).toBe(200);
+        expect(res.body.rails).toEqual({ configured });
+        expect(res.body.dependencies.railsConfigured).toBe(configured);
+        // Indexer health is reported independently of rail configuration.
+        expect(res.body.networks).toBeDefined();
+        expect(res.body.lastIndexedLedger).toBe(1000);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        global.fetch = originalFetch;
+        if (originalKey === undefined) delete process.env.LINQ_API_KEY;
+        else process.env.LINQ_API_KEY = originalKey;
+      }
+    });
   });
 
   describe("HTTP metrics middleware", () => {

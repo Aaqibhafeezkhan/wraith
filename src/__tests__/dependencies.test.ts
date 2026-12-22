@@ -2,12 +2,21 @@ import {
   _resetDependencyOutcomes,
   dependencyStatusBoundMs,
   getDependencyStatus,
+  railsConfigured,
   recordDependencyOutcome,
 } from "../dependencies";
 
 describe("dependency status", () => {
+  const originalKey = process.env.LINQ_API_KEY;
+
   beforeEach(() => {
     _resetDependencyOutcomes();
+    delete process.env.LINQ_API_KEY;
+  });
+
+  afterAll(() => {
+    if (originalKey === undefined) delete process.env.LINQ_API_KEY;
+    else process.env.LINQ_API_KEY = originalKey;
   });
 
   it("reports nothing, and usable rails, before any provider call", () => {
@@ -71,5 +80,32 @@ describe("dependency status", () => {
 
     const reported = getDependencyStatus().dependencies.linq;
     expect(["timeout", "error"]).toContain(reported.error);
+  });
+});
+
+describe("rails configuration (#283)", () => {
+  it("reports unconfigured when no provider key is present", () => {
+    expect(railsConfigured({})).toBe(false);
+    expect(railsConfigured({ LINQ_API_KEY: "" })).toBe(false);
+    expect(railsConfigured({ LINQ_API_KEY: "   " })).toBe(false);
+    expect(getDependencyStatus().railsConfigured).toBe(false);
+  });
+
+  it("reports configured when a provider key is present", () => {
+    expect(railsConfigured({ LINQ_API_KEY: "test-key" })).toBe(true);
+
+    process.env.LINQ_API_KEY = "test-key";
+    expect(getDependencyStatus().railsConfigured).toBe(true);
+  });
+
+  // Configuration and observed health are independent: a configured
+  // deployment can be failing, and that must not read as unconfigured.
+  it("keeps configuration distinct from observed rail health", () => {
+    process.env.LINQ_API_KEY = "test-key";
+    recordDependencyOutcome("linq", false, 1200, "timeout");
+
+    const status = getDependencyStatus();
+    expect(status.railsConfigured).toBe(true);
+    expect(status.railsUsable).toBe(false);
   });
 });
