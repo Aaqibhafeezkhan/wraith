@@ -92,7 +92,7 @@ export const limiter = rateLimit({
  * the raw URL: addresses and contract ids must not become label values.
  * We record each router's mount pattern when mounted and index the full pattern
  * per Route object at startup. We never read `req.baseUrl`, `req.originalUrl` or
- * `req.path`, avoiding unbounded label cardinality and memory leaks in prom-client.
+ * `req.path`, avoiding unbounded label cardinality and memory leaks in @prometheus-io/client.
  *
  * `method` is bounded by the set Node's HTTP parser accepts and `status` by
  * the status codes we emit, so every label here has a fixed domain.

@@ -12,10 +12,15 @@ import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
-import { enabledNetworks } from "./network";
+import { enabledNetworks, unrecognisedNetworkEntries } from "./network";
 import { ExpoClient } from "./push/expoClient";
 import { createReceiptScheduler, type PushScheduler } from "./push/scheduler";
-import { isDatabaseUnreachable, onlyAddsUniqueConstraints, pushSchema } from "./schemaGuard";
+import {
+  isRetryablePushFailure,
+  onlyAddsUniqueConstraints,
+  pushSchema,
+  PUSH_SCHEMA_TIMEOUT_MS,
+} from "./schemaGuard";
 import { auditMigrationHistory, missingSchemaObjects } from "./schemaState";
 import { startOhlcRefreshWorker } from "./workers/ohlc-refresh";
 import { getOhlcRefreshIntervalMs } from "./ohlcConfig";
@@ -38,6 +43,23 @@ async function main() {
   validateEnv();
 
   const bootId = randomUUID();
+
+  // A typo in NETWORKS (`testnet,mainet`) must not pass silently: the valid
+  // networks still run, but the operator is told once, here at start-up,
+  // which entries were ignored. `enabledNetworks()` itself stays silent
+  // because request paths call it repeatedly.
+  const unrecognisedNetworks = unrecognisedNetworkEntries();
+  if (unrecognisedNetworks.length > 0) {
+    logger.warn("networks.unrecognised_entries", {
+      route: "startup",
+      status: 0,
+      durationMs: 0,
+      requestId: bootId,
+      variable: "NETWORKS",
+      entries: unrecognisedNetworks,
+      enabledNetworks: enabledNetworks(),
+    });
+  }
 
   // ── What the database actually has ──────────────────────────────────────────
   // Record the migration-history finding first. Diagnostic only: this database
@@ -164,27 +186,50 @@ async function main() {
   // Additive changes — a new table, a new nullable column — still apply on
   // their own. Anything destructive now fails loudly here instead.
   logger.info("schema.converge.start", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
+  let attempt = 1;
   let first = pushSchema();
   // Wait out a database that cannot be reached instead of exiting on the first
-  // refused connection. Bounded: after the last attempt this still exits, with
-  // a log line that says what actually happened. See `isDatabaseUnreachable`.
-  for (
-    let attempt = 1;
-    !first.ok && isDatabaseUnreachable(first.output) && attempt <= CONVERGE_RETRIES;
-    attempt++
-  ) {
-    logger.warn("schema.converge.database_unreachable_retrying", {
+  // refused connection. A push that times out — the database accepted the
+  // connection and then stalled — is retried the same way, but logged as a
+  // timeout so the log says which of the two happened. Bounded either way:
+  // after the last attempt this still exits, with a log line that says what
+  // actually happened. See `isDatabaseUnreachable`.
+  while (isRetryablePushFailure(first) && attempt <= CONVERGE_RETRIES) {
+    if (!first.ok && first.timedOut) {
+      logger.warn("schema.converge.timed_out", {
+        route: "startup",
+        status: 0,
+        durationMs: PUSH_SCHEMA_TIMEOUT_MS,
+        requestId: bootId,
+        attempt,
+        of: CONVERGE_RETRIES,
+      });
+    } else {
+      logger.warn("schema.converge.database_unreachable_retrying", {
+        route: "startup",
+        status: 0,
+        durationMs: 0,
+        requestId: bootId,
+        attempt,
+        of: CONVERGE_RETRIES,
+      });
+    }
+    await new Promise((resolve) => setTimeout(resolve, CONVERGE_RETRY_DELAY_MS));
+    attempt++;
+    first = pushSchema();
+  }
+  if (!first.ok && first.timedOut) {
+    logger.error("schema.converge.timed_out", {
       route: "startup",
       status: 0,
-      durationMs: 0,
+      durationMs: PUSH_SCHEMA_TIMEOUT_MS,
       requestId: bootId,
       attempt,
       of: CONVERGE_RETRIES,
     });
-    await new Promise((resolve) => setTimeout(resolve, CONVERGE_RETRY_DELAY_MS));
-    first = pushSchema();
+    process.exit(1);
   }
-  if (!first.ok && isDatabaseUnreachable(first.output)) {
+  if (isRetryablePushFailure(first)) {
     logger.error("schema.converge.database_unreachable", { route: "startup", status: 0, durationMs: 0, requestId: bootId });
     process.exit(1);
   }

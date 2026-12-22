@@ -7,9 +7,9 @@
  * Prometheus text format for scraping, dashboards, and alerting.
  *
  * Everything registers into a module-local {@link registry} rather than
- * prom-client's global default. A global register is process-wide state shared
- * with any dependency that also uses prom-client, and it cannot be cleared
- * between tests without clobbering theirs.
+ * @prometheus-io/client's global default. A global register is process-wide
+ * state shared with any dependency that also uses @prometheus-io/client,
+ * and it cannot be cleared between tests without clobbering theirs.
  *
  * Access to `GET /metrics` is restricted: see {@link metricsAccessGuard} below
  * and the README section on metrics access. Scrapers must present the bearer
@@ -18,7 +18,7 @@
  */
 import { timingSafeEqual } from "node:crypto";
 import type { NextFunction, Request, Response } from "express";
-import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from "prom-client";
+import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from "@prometheus-io/client";
 import type { Network } from "./network";
 import { endingsOf } from "./linq/providerStatus";
 
@@ -677,7 +677,7 @@ export const discordOldestUncheckedAgeSeconds = new Gauge({
 
 /** Record Discord role checks under a fixed outcome word. */
 export function recordDiscordChecks(outcome: "checked" | "failed" | "skipped", count = 1): void {
-  // Zero is recorded on purpose: prom-client only exports a labelled counter
+  // Zero is recorded on purpose: @prometheus-io/client only exports a labelled counter
   // once that label combination has been touched, and a dashboard needs the
   // series to exist at zero to show "no failures" rather than "no data".
   discordMemberChecksTotal.inc({ outcome }, count);
@@ -686,6 +686,28 @@ export function recordDiscordChecks(outcome: "checked" | "failed" | "skipped", c
 /** Set the age of the oldest member still waiting for a check. */
 export function setDiscordOldestUncheckedAge(seconds: number): void {
   discordOldestUncheckedAgeSeconds.set(Math.max(0, seconds));
+}
+
+/** Fixed result vocabulary for `cache_requests_total`. */
+export const CACHE_RESULTS = ["hit", "miss", "bypass", "skipped", "error"] as const;
+export type CacheResult = (typeof CACHE_RESULTS)[number];
+
+/**
+ * Response-cache lookups by route pattern and outcome.
+ *
+ * `route` is always a static Express route pattern (or "unknown"), never a raw
+ * URL or query string, so label cardinality stays bounded.
+ */
+export const cacheRequestsTotal = new Counter({
+  name: "cache_requests_total",
+  help: "Total response-cache lookups by route pattern and result",
+  labelNames: ["route", "result"] as const,
+  registers: [registry],
+});
+
+/** Record one response-cache lookup outcome for a bounded route pattern. */
+export function recordCacheRequest(route: string, result: CacheResult): void {
+  cacheRequestsTotal.inc({ route, result });
 }
 
 /** Serialize the registry in Prometheus text exposition format. */

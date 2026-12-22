@@ -29,7 +29,7 @@ import {
   upsertNftMetadata,
 } from "../db";
 import { emitTransfer, emitHostFnLog } from "../events";
-import { parseHostFnEvent, upsertHostFnLogs, type HostFnRecord } from "./host-fn-log";
+import { parseHostFnEvent, upsertHostFnLogsReturning, type HostFnRecord } from "./host-fn-log";
 import { tagSacTransfers } from "./sac-detect";
 import { parseLpShareEvents, upsertLpShareTransfers } from "./lp-shares";
 import { enrichNftMetadata } from "./nft-metadata";
@@ -84,9 +84,13 @@ export async function processEventBatch(
   const { knownLpPools } = ctx;
   const notifyLive = ctx.notifyLive ?? true;
 
-  // Split events by type. An NFT event is a 4-topic `transfer`, or a 2-topic
-  // `mint`/`burn` whose data is a u32 token id — the last of which the
-  // fungible path must not also claim, hence one predicate used both ways.
+  // Split events by type. Classification is by value, not topic count
+  // (#364): an i128 value is a fungible amount even on a 4-topic SAC
+  // `transfer` (asset string in topics[3]), while an NFT `transfer` carries
+  // its token id in topics[3] or as a u32/u128 value, and an NFT
+  // `mint`/`burn` is 2 topics with a u32 token id as data. One predicate
+  // used both ways, so no event is claimed twice or dropped between paths.
+  // Backfill reaches this same split via processEventBatch.
   const fungibleEvents = events.filter((e) => !isNftEvent(e));
   const nftRawEvents   = events.filter((e) => isNftEvent(e));
 
@@ -134,13 +138,18 @@ export async function processEventBatch(
     console.warn(`[indexer/${net}] Dropped ${hostFnDropped} host-fn events (parse failure) in this batch`);
   }
   if (hostFnRecords.length > 0) {
-    const hostFnInserted = await upsertHostFnLogs(hostFnRecords, net).catch((err: unknown) => {
-      console.error(`[indexer/${net}] host-fn log error:`, err);
-      return 0;
-    });
-    transfersStoredTotal.inc({ network: net, type: "host_fn" }, hostFnInserted);
+    // Broadcast only newly stored rows (#367): replaying an overlapping
+    // ledger range must not re-emit hostfnlog:new for duplicates, and a
+    // failed store must not emit rows that were never persisted.
+    const hostFnInsertedRecords = await upsertHostFnLogsReturning(hostFnRecords, net).catch(
+      (err: unknown) => {
+        console.error(`[indexer/${net}] host-fn log error:`, err);
+        return [] as HostFnRecord[];
+      },
+    );
+    transfersStoredTotal.inc({ network: net, type: "host_fn" }, hostFnInsertedRecords.length);
     if (notifyLive) {
-      hostFnRecords.forEach((record) => emitHostFnLog(record, net));
+      hostFnInsertedRecords.forEach((record) => emitHostFnLog(record, net));
     }
   }
 

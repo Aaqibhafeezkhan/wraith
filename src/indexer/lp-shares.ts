@@ -29,11 +29,11 @@
  * null so a single bad event can never stall ingest.
  */
 
-import { StrKey } from "@stellar/stellar-sdk";
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { prisma } from "../db";
 import type { RawEvent } from "../rpc";
 import { resolveNetwork, type Network } from "../network";
+import { parseContractIdList } from "../utils/contractIds";
 
 const { xdr, Address, scValToNative } = StellarSdk;
 
@@ -74,32 +74,16 @@ function isBareTokenSymbol(sym: string): boolean {
  */
 export function resolveLpPoolIds(network?: Network): string[] {
   const suffix = resolveNetwork(network).toUpperCase();
-  const raw =
-    process.env[`LP_POOL_CONTRACT_IDS_${suffix}`] ||
-    process.env.LP_POOL_CONTRACT_IDS ||
-    "";
-  const ids: string[] = [];
-  for (const id of raw.split(",").map((s) => s.trim()).filter(Boolean)) {
-    // Since #443 every id here is sent to the RPC on every poll, not just used
-    // as a hint for classifying events. A typo would be asked for forever and
-    // can make the whole request fail, so a value that is not a contract
-    // address is dropped with a warning. Never thrown: a bad pool id is a
-    // reason not to watch one pool, not a reason to stop the indexer.
-    if (StrKey.isValidContract(id)) {
-      ids.push(id);
-    } else if (!warnedInvalidPoolIds.has(id)) {
-      warnedInvalidPoolIds.add(id);
-      console.warn(
-        `[lp-shares] ignoring "${id}" in LP_POOL_CONTRACT_IDS for ${suffix}: not a valid contract address`,
-      );
-    }
-  }
-  return ids;
+  const perNetwork = `LP_POOL_CONTRACT_IDS_${suffix}`;
+  const variableName = process.env[perNetwork] ? perNetwork : "LP_POOL_CONTRACT_IDS";
+  const raw = process.env[perNetwork] || process.env.LP_POOL_CONTRACT_IDS || "";
+  // Since #443 every id here is sent to the RPC on every poll, not just used
+  // as a hint for classifying events. parseContractIdList drops a value that
+  // is not a contract address with one warning naming the variable, and
+  // de-duplicates the rest. Never thrown: a bad pool id is a reason not to
+  // watch one pool, not a reason to stop the indexer.
+  return parseContractIdList(raw, variableName);
 }
-
-// One warning per bad value, not one per call: this runs on every loop start
-// and every plan.
-const warnedInvalidPoolIds = new Set<string>();
 
 /**
  * Every contract already recorded as a pool on this network, used to seed the

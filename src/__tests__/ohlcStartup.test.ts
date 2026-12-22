@@ -22,7 +22,10 @@ jest.mock("../workers/webhooks", () => ({ startWebhookWorker: jest.fn() }));
 jest.mock("../jobs/retention", () => ({ startPartitionRetentionJob: jest.fn() }));
 jest.mock("../jobs/orderReconciliation", () => ({ startOrderReconciliationJob: jest.fn() }));
 jest.mock("../tokenCache", () => ({ initTokenCache: jest.fn().mockResolvedValue(undefined) }));
-jest.mock("../schemaGuard", () => ({ pushSchema: jest.fn(() => ({ ok: true })) }));
+jest.mock("../schemaGuard", () => ({
+  ...jest.requireActual("../schemaGuard"),
+  pushSchema: jest.fn(() => ({ ok: true })),
+}));
 jest.mock("../schemaState", () => ({
   auditMigrationHistory: jest.fn(async () => ({
     historyTablePresent: true,
@@ -140,6 +143,23 @@ describe("OHLC refresh startup wiring", () => {
       mockDisconnect.mock.invocationCallOrder[0],
     );
     expect(process.exit).toHaveBeenCalledWith(0);
+  });
+
+  it("warns once at start-up about an unrecognised NETWORKS entry and still starts (#452)", async () => {
+    process.env.NETWORKS = "testnet,mainet";
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    await startService();
+
+    const lines = warn.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("mainet"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"level":"warn"');
+    expect(lines[0]).toContain("NETWORKS");
+    // The valid network is unaffected: start-up proceeds and the indexer starts.
+    expect(mockStartAllIndexers).toHaveBeenCalledTimes(1);
+    expect(process.exit).not.toHaveBeenCalled();
   });
 
   it("refuses to start when the database is still behind after convergence", async () => {

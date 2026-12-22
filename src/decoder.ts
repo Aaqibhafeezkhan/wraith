@@ -48,11 +48,19 @@ function decodeI128(scVal: StellarSdk.xdr.ScVal): string {
  *
  * SEP-41 event structures:
  *
- *   transfer:
+ *   transfer (SEP-41):
  *     topics[0] = Symbol("transfer")
  *     topics[1] = Address(from)
  *     topics[2] = Address(to)
  *     value     = i128(amount)
+ *
+ *   transfer (SAC, CAP-67) — same, plus a trailing asset topic:
+ *     topics[3] = String(asset)   ← ignored; from/to/amount are as above
+ *
+ * The value type is the fungible/NFT discriminator (#364): only an i128
+ * value is an amount. A `transfer` whose value is a u32/u128 token id (the
+ * 3-topic NFT layout) or void (token id in topics[3]) is not a fungible
+ * transfer and returns null here; `isNftTransferEvent` claims it instead.
  *
  *   mint:
  *     topics[0] = Symbol("mint")
@@ -87,8 +95,11 @@ export function parseEvent(
   if (!KNOWN_EVENT_TYPES.has(eventType)) return null;
 
   // ── Decode amount (value) ─────────────────────────────────
+  // Only an i128 value is a fungible amount (#364). Without this, a
+  // 3-topic NFT transfer's u32 token id decoded as an amount of that many
+  // stroops, and a 4-topic NFT's void value as the string "null".
+  if (value.switch() !== StellarSdk.xdr.ScValType.scvI128()) return null;
   const amount = decodeI128(value);
-  if (amount === null) return null;
 
   // ── Decode addresses by event type ───────────────────────
   let fromAddress: string | null = null;

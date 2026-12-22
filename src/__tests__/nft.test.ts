@@ -1,5 +1,6 @@
 import { xdr, Address, nativeToScVal } from "@stellar/stellar-sdk";
 import {
+  isNftEvent,
   isNftTransferEvent,
   parseNftTransferEvent,
   parseNftEvents,
@@ -57,6 +58,49 @@ function makeFungibleEvent(): RawEvent {
   };
 }
 
+/**
+ * Build a SAC (CAP-67) fungible transfer RawEvent:
+ *   topics = [Symbol("transfer"), Address(from), Address(to), String(asset)]
+ *   value  = i128(amount)
+ * The 4th topic is the asset string, not a token id.
+ */
+function makeSacEvent(id = "0000000000000000001-00098"): RawEvent {
+  return {
+    ...COMMON,
+    id,
+    topic: [
+      nativeToScVal("transfer", { type: "symbol" }),
+      Address.fromString(ALICE).toScVal(),
+      Address.fromString(BOB).toScVal(),
+      nativeToScVal("native", { type: "string" }),
+    ],
+    value: nativeToScVal(250_0000000n, { type: "i128" }),
+  };
+}
+
+/**
+ * Build the reverse layout — an NFT transfer with only 3 topics and the
+ * token id in the value, as the mint/burn layout already carries it:
+ *   topics = [Symbol("transfer"), Address(from), Address(to)]
+ *   value  = u32(tokenId)  (or u128)
+ */
+function makeNftTokenIdInValueEvent(
+  tokenId: number | bigint = 9,
+  type: "u32" | "u128" = "u32",
+  id = "0000000000000000001-00097",
+): RawEvent {
+  return {
+    ...COMMON,
+    id,
+    topic: [
+      nativeToScVal("transfer", { type: "symbol" }),
+      Address.fromString(ALICE).toScVal(),
+      Address.fromString(BOB).toScVal(),
+    ],
+    value: nativeToScVal(tokenId, { type }),
+  };
+}
+
 // ─── isNftTransferEvent ───────────────────────────────────────────────────────
 
 describe("isNftTransferEvent", () => {
@@ -66,6 +110,23 @@ describe("isNftTransferEvent", () => {
 
   it("returns false for 3-topic fungible transfer", () => {
     expect(isNftTransferEvent(makeFungibleEvent())).toBe(false);
+  });
+
+  it("returns false for a 4-topic SAC transfer whose value is an i128 amount (#364)", () => {
+    // Topic count alone used to claim this for the NFT path, filing the asset
+    // string as a token id and losing the fungible transfer entirely. The
+    // value decides, as it already does for mint/burn: i128 is an amount.
+    expect(isNftTransferEvent(makeSacEvent())).toBe(false);
+    expect(isNftEvent(makeSacEvent())).toBe(false);
+  });
+
+  it.each([
+    ["u32", 9, "u32"],
+    ["u128", 10n, "u128"],
+  ] as const)("returns true for a 3-topic NFT transfer with a %s token id in the value", (_label, tokenId, type) => {
+    const ev = makeNftTokenIdInValueEvent(tokenId, type);
+    expect(isNftTransferEvent(ev)).toBe(true);
+    expect(isNftEvent(ev)).toBe(true);
   });
 
   it("returns false when symbol is not 'transfer'", () => {
@@ -145,6 +206,18 @@ describe("parseNftTransferEvent", () => {
     expect(parseNftTransferEvent(makeFungibleEvent())).toBeNull();
   });
 
+  it("returns null for a 4-topic SAC transfer instead of filing the asset as a token id (#364)", () => {
+    expect(parseNftTransferEvent(makeSacEvent())).toBeNull();
+  });
+
+  it("parses the token id from the value on a 3-topic NFT transfer", () => {
+    const result = parseNftTransferEvent(makeNftTokenIdInValueEvent(9));
+    expect(result).not.toBeNull();
+    expect(result?.tokenId).toBe("9");
+    expect(result?.fromAddress).toBe(ALICE);
+    expect(result?.toAddress).toBe(BOB);
+  });
+
   it("sets ledgerClosedAt as a proper Date", () => {
     const result = parseNftTransferEvent(makeNftEvent());
     expect(result?.ledgerClosedAt).toBeInstanceOf(Date);
@@ -176,6 +249,18 @@ describe("parseNftEvents", () => {
 
   it("returns an empty array when the batch has no NFT events", () => {
     expect(parseNftEvents([makeFungibleEvent()])).toHaveLength(0);
+  });
+
+  it("keeps a SAC transfer out and a token-id-in-value NFT in, in one batch (#364)", () => {
+    const results = parseNftEvents([
+      makeSacEvent(),
+      makeNftTokenIdInValueEvent(9),
+      makeNftEvent(42n, "id-042"),
+    ]);
+    expect(results.map((r) => r.record.tokenId)).toEqual(["9", "42"]);
+    // The metadata key is the value ScVal when there is no token-id topic.
+    expect(results[0].tokenIdScVal.switch()).toBe(xdr.ScValType.scvU32());
+    expect(results[1].tokenIdScVal.switch()).toBe(xdr.ScValType.scvU128());
   });
 
   it("returns an empty array for an empty batch", () => {

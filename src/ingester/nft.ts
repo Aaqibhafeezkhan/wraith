@@ -32,22 +32,53 @@ export interface NftMetadataPayload {
 // ─── Detection ────────────────────────────────────────────────────────────────
 
 /**
- * CAP-46 NFT transfer events have 4 topics:
- *   [Symbol("transfer"), Address(from), Address(to), ScVal(token_id)]
- * and a void value — distinguishing them from SEP-41 fungible transfers which
- * have 3 topics and an i128 amount as the value.
+ * Is this `transfer` event an NFT movement, rather than a fungible one?
+ *
+ * Topic count alone cannot decide it (#364). The layouts that reach here:
+ *
+ *   NFT, token id in a topic:
+ *     topics = [Symbol("transfer"), Address(from), Address(to), ScVal(token_id)]
+ *     value  = void
+ *   NFT, token id in the value (the shape mint/burn already use):
+ *     topics = [Symbol("transfer"), Address(from), Address(to)]
+ *     value  = u32(token_id)  (u128 ids are accepted too)
+ *   SEP-41 fungible:
+ *     topics = [Symbol("transfer"), Address(from), Address(to)]
+ *     value  = i128(amount)
+ *   SAC fungible (CAP-67):
+ *     topics = [Symbol("transfer"), Address(from), Address(to), String(asset)]
+ *     value  = i128(amount)
+ *
+ * The SAC layout has four topics, so the old `length >= 4` test claimed it
+ * for the NFT path and filed the asset string ("native", …) as a token id,
+ * while the amount never reached `TokenTransfer`, account summaries, or the
+ * transfer stream. Decide by the value instead, exactly as
+ * {@link isNftMintOrBurnEvent} already does: an `i128` value is an amount,
+ * so the event is fungible however many topics it carries. Only a
+ * non-`i128` event is an NFT transfer — with its token id in the fourth
+ * topic, or, on the three-topic layout, a `u32`/`u128` token id in the
+ * value where a fungible amount would otherwise sit.
  */
 export function isNftTransferEvent(raw: RawEvent): boolean {
-  if (!raw.topic || raw.topic.length < 4) return false;
+  if (!raw.topic || raw.topic.length < 3) return false;
   try {
     const sym = scValToNative(raw.topic[0]);
     if (sym !== "transfer") return false;
     if (raw.topic[1].switch() !== xdr.ScValType.scvAddress()) return false;
     if (raw.topic[2].switch() !== xdr.ScValType.scvAddress()) return false;
+    // An i128 value is a fungible amount, regardless of topic count. This
+    // is what releases the 4-topic SAC transfer to the fungible decoder.
+    if (raw.value.switch() === xdr.ScValType.scvI128()) return false;
+    if (raw.topic.length >= 4) return true;
+    // Three topics and no amount: an NFT only if the value is a token id
+    // of the integer kinds this module already recognises (u32 on
+    // mint/burn, u128 in a transfer topic). Anything else — void, a
+    // string, a struct — is not claimed either way.
+    const valueType = raw.value.switch();
+    return valueType === xdr.ScValType.scvU32() || valueType === xdr.ScValType.scvU128();
   } catch {
     return false;
   }
-  return true;
 }
 
 /**
@@ -58,8 +89,8 @@ export function isNftTransferEvent(raw: RawEvent): boolean {
  *     mint: topics = (Symbol("mint"), Address(to)),   data = u32(token_id)
  *     burn: topics = (Symbol("burn"), Address(from)), data = u32(token_id)
  *
- * — two topics, where a transfer has four, and the token id in the DATA rather
- * than a topic. `isNftTransferEvent` requires four topics and `"transfer"`, so
+ * — two topics, where a transfer has three or four, and the token id in the
+ * DATA rather than a topic. `isNftTransferEvent` requires `"transfer"`, so
  * for a long time a minted NFT was invisible to this indexer until somebody
  * sent it on. Both Veil Names and Veil-ians mint straight to the buyer and are
  * usually never transferred at all, so their holders were shown an empty
@@ -139,7 +170,8 @@ export function parseNftTransferEvent(raw: RawEvent): NftTransferRecord | null {
   try {
     const fromAddress = Address.fromScVal(topic[1]).toString();
     const toAddress = Address.fromScVal(topic[2]).toString();
-    const tokenId = decodeTokenId(topic[3]);
+    // Token id in the fourth topic, or in the value on the 3-topic layout.
+    const tokenId = decodeTokenId(topic.length >= 4 ? topic[3] : raw.value);
     return {
       contractId,
       tokenId,
@@ -166,8 +198,13 @@ export function parseNftEvents(
     if (!isNftEvent(raw)) continue;
     const record = parseNftTransferEvent(raw);
     if (record) {
-      // The token id is a topic on a transfer and the data on a mint or burn.
-      results.push({ record, tokenIdScVal: isNftTransferEvent(raw) ? raw.topic[3] : raw.value });
+      // The token id is the fourth topic on a 4-topic transfer, and the
+      // data everywhere else (mint/burn, and a 3-topic transfer).
+      results.push({
+        record,
+        tokenIdScVal:
+          isNftTransferEvent(raw) && raw.topic.length >= 4 ? raw.topic[3] : raw.value,
+      });
     }
   }
   return results;

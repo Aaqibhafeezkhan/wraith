@@ -45,7 +45,7 @@ wraith/
 
 ### Prerequisites
 
-- **Node.js 20+**
+- **Node.js 22 or 24** (`@prometheus-io/client` supports `^22 || ^24 || >=26`)
 - **Docker** (for local PostgreSQL via `docker-compose.yml`)
 
 ### Clone, configure, and run
@@ -90,7 +90,7 @@ See [README.md](README.md#environment-variables) and [.env.example](.env.example
 - **Money rules.** Never use floating point for amounts. Match provider statuses exactly, never by substring (for example, `refund_pending` contains `refund`). Keep `GET /ngn/onramp/rate` open because installed mobile apps call it; only order creation is gated.
 - **Addresses and IDs.** Never shorten or invent a Stellar `G…` address, `C…` contract ID, or hash in code, tests, or docs. Copy full real values or validate with `StrKey.isValidContract` / `StrKey.isValidEd25519PublicKey`.
 - **Environment variables and Docker Compose.** Every key in `.env.example` must also be declared in `docker-compose.yml` (enforced by `src/__tests__/dockerCompose.test.ts` and `src/__tests__/envValidation.test.ts`).
-- **Additive database schema changes.** The service runs `prisma db push` on startup. Any change to `prisma/schema.prisma` must be additive (new tables or nullable/defaulted columns — never drop, rename, or narrow columns in place).
+- **Additive database schema changes.** The service runs `prisma db push` on startup. Any change to `prisma/schema.prisma` must be additive (new tables or nullable/defaulted columns — never drop, rename, or narrow columns in place). `npm run build`, `npm run typecheck`, and `npm test` automatically regenerate the Prisma client when the schema changes; if you invoke `npx tsc --noEmit` directly after editing `prisma/schema.prisma`, run `npx prisma generate` first (or `npm run db:check` to verify the client is in sync).
 - **Never stop the whole service for an optional dependency.** Startup may only fail for the database (`src/validateEnv.ts`). A missing network RPC, Redis, the Discord bot, or the naira provider degrades only that feature.
 
 ## Testing

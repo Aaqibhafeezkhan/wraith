@@ -24,7 +24,7 @@ process.env.LINQ_API_KEY = "biz_live_test";
  * series was never observed.
  *
  * `labels` must be the metric's complete label set, so each series matches
- * exactly one line — this is what a scraper sees, not prom-client's `get()`.
+ * exactly one line — this is what a scraper sees, not @prometheus-io/client's `get()`.
  */
 function series(
   text: string,

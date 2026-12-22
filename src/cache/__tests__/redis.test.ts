@@ -1,5 +1,6 @@
 import request from "supertest";
 import express, { Request, Response } from "express";
+import { EventEmitter } from "node:events";
 import {
   cacheMiddleware,
   cacheConfigFromEnv,
@@ -8,9 +9,11 @@ import {
   setCacheClient,
   defaultKeyFn,
   RedisCache,
+  REDIS_CLIENT_OPTIONS,
   type CacheClient,
   type CacheConfig,
 } from "../redis";
+import { renderMetrics, _resetMetrics } from "../../metrics";
 
 // ── In-memory fake of the narrow CacheClient surface ────────────────────────
 class FakeRedis implements CacheClient {
@@ -349,5 +352,203 @@ describe("cacheStatus", () => {
     expect(cacheStatus(config)).toEqual({ enabled: true, state: "error", serving: false });
     setCacheClient(new FakeRedis());
     expect(cacheStatus(config)).toEqual({ enabled: true, state: "ready", serving: true });
+  });
+});
+
+describe("fail-fast behavior when Redis is down or stalled", () => {
+  beforeEach(() => {
+    _resetMetrics();
+    setCacheClient(null);
+  });
+
+  afterEach(() => {
+    setCacheClient(null);
+  });
+
+  it("skips the cache completely when the shared client is not ready", async () => {
+    const redis = new FakeRedis();
+    setCacheClient(redis, "connecting");
+
+    let originHits = 0;
+    const app = express();
+    app.get(
+      "/widgets",
+      cacheMiddleware({ ttlMs: 1000, config: enabledConfig }),
+      (_req: Request, res: Response) => {
+        originHits += 1;
+        res.json({ ok: true });
+      },
+    );
+
+    const res = await request(app).get("/widgets").query({ a: "1" });
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ ok: true });
+    expect(res.headers["x-cache"]).toBeUndefined();
+    expect(originHits).toBe(1);
+    expect(redis.getCalls).toBe(0);
+    expect(redis.setCalls).toBe(0);
+
+    // Same when in "error" state
+    setCacheClient(redis, "error");
+    const res2 = await request(app).get("/widgets").query({ a: "1" });
+    expect(res2.status).toBe(200);
+    expect(originHits).toBe(2);
+    expect(redis.getCalls).toBe(0);
+    expect(redis.setCalls).toBe(0);
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="skipped"} 2');
+  });
+
+  it("skips the cache when an injected client reports a non-ready status", async () => {
+    const redis = new FakeRedis();
+    (redis as CacheClient).status = "reconnecting";
+
+    const { app, getOriginHits } = buildApp(redis);
+    const res = await request(app).get("/widgets");
+
+    expect(res.status).toBe(200);
+    expect(getOriginHits()).toBe(1);
+    expect(redis.getCalls).toBe(0);
+    expect(redis.setCalls).toBe(0);
+  });
+
+  it("bounds a cache read that never resolves to the read timeout and treats it as a miss", async () => {
+    const hanging: CacheClient = {
+      get: jest.fn(() => new Promise<string | null>(() => {})),
+      set: jest.fn().mockResolvedValue("OK"),
+      del: jest.fn().mockResolvedValue(0),
+    };
+
+    let originHits = 0;
+    const app = express();
+    app.get(
+      "/widgets",
+      cacheMiddleware({ ttlMs: 1000, readTimeoutMs: 30, client: hanging, config: enabledConfig }),
+      (_req: Request, res: Response) => {
+        originHits += 1;
+        res.json({ value: "fresh" });
+      },
+    );
+
+    const start = Date.now();
+    const res = await request(app).get("/widgets").query({ q: "test" });
+    const elapsed = Date.now() - start;
+
+    expect(res.status).toBe(200);
+    expect(res.headers["x-cache"]).toBe("MISS");
+    expect(res.body).toEqual({ value: "fresh" });
+    expect(originHits).toBe(1);
+    expect(elapsed).toBeLessThan(500);
+
+    const metrics = await renderMetrics();
+    expect(metrics).toContain('cache_requests_total{route="/widgets",result="miss"} 1');
+  });
+
+  it("constructs ioredis with fail-fast options and logs once per outage and once on recovery", () => {
+    const emitter = new EventEmitter();
+    const ctorMock = jest.fn(() => emitter);
+
+    jest.isolateModules(() => {
+      jest.doMock("ioredis", () => ({ __esModule: true, default: ctorMock }));
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const isolated = require("../redis") as typeof import("../redis");
+
+      const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+      const infoSpy = jest.spyOn(console, "info").mockImplementation(() => {});
+      try {
+        const cfg = isolated.cacheConfigFromEnv({
+          CACHE_ENABLED: "true",
+          REDIS_URL: "redis://example:6379",
+        });
+        isolated.getCacheClient(cfg);
+
+        expect(ctorMock).toHaveBeenCalledTimes(1);
+        expect(ctorMock).toHaveBeenCalledWith("redis://example:6379", REDIS_CLIENT_OPTIONS);
+        expect(REDIS_CLIENT_OPTIONS).toEqual(
+          expect.objectContaining({
+            enableOfflineQueue: false,
+            maxRetriesPerRequest: 1,
+            commandTimeout: 200,
+          }),
+        );
+
+        // Multiple reconnect errors during one outage -> logged once.
+        emitter.emit("error", new Error("ECONNREFUSED"));
+        emitter.emit("error", new Error("ECONNREFUSED"));
+        emitter.emit("error", new Error("ECONNREFUSED"));
+        expect(errorSpy).toHaveBeenCalledTimes(1);
+        expect(infoSpy).toHaveBeenCalledTimes(0);
+
+        // Recovery -> logged once.
+        emitter.emit("ready");
+        expect(infoSpy).toHaveBeenCalledTimes(1);
+
+        // Subsequent outage -> logged once again.
+        emitter.emit("error", new Error("ETIMEDOUT"));
+        emitter.emit("error", new Error("ETIMEDOUT"));
+        expect(errorSpy).toHaveBeenCalledTimes(2);
+      } finally {
+        errorSpy.mockRestore();
+        infoSpy.mockRestore();
+      }
+    });
+  });
+
+  it("records cache_requests_total in renderMetrics() for hit, miss, bypass, skipped, and error using route patterns", async () => {
+    const redis = new FakeRedis();
+    const errorSpy = jest.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      const app = express();
+      app.get(
+        "/search",
+        cacheMiddleware({ ttlMs: 1000, route: "/search", client: redis, config: enabledConfig }),
+        (_req: Request, res: Response) => {
+          res.json({ ok: true });
+        },
+      );
+
+      // 1. miss (with query params that must NOT appear in the route label)
+      await request(app).get("/search").query({ q: "USDC", limit: "10" });
+      // 2. hit
+      await request(app).get("/search").query({ q: "USDC", limit: "10" });
+      // 3. bypass
+      await request(app).get("/search").query({ q: "USDC", limit: "10" }).set("X-No-Cache", "1");
+
+      // 4. skipped (client not ready)
+      const notReady = new FakeRedis();
+      (notReady as CacheClient).status = "connecting";
+      const skippedApp = express();
+      skippedApp.get(
+        "/search",
+        cacheMiddleware({ ttlMs: 1000, route: "/search", client: notReady, config: enabledConfig }),
+        (_req: Request, res: Response) => res.json({ ok: true }),
+      );
+      await request(skippedApp).get("/search").query({ q: "XLM" });
+
+      // 5. error (read throws)
+      const broken: CacheClient = {
+        get: jest.fn().mockRejectedValue(new Error("boom")),
+        set: jest.fn().mockResolvedValue("OK"),
+        del: jest.fn().mockResolvedValue(0),
+      };
+      const errorApp = express();
+      errorApp.get(
+        "/search",
+        cacheMiddleware({ ttlMs: 1000, route: "/search", client: broken, config: enabledConfig }),
+        (_req: Request, res: Response) => res.json({ ok: true }),
+      );
+      await request(errorApp).get("/search").query({ q: "EURC" });
+
+      const metrics = await renderMetrics();
+      expect(metrics).toContain('cache_requests_total{route="/search",result="miss"} 1');
+      expect(metrics).toContain('cache_requests_total{route="/search",result="hit"} 1');
+      expect(metrics).toContain('cache_requests_total{route="/search",result="bypass"} 1');
+      expect(metrics).toContain('cache_requests_total{route="/search",result="skipped"} 1');
+      expect(metrics).toContain('cache_requests_total{route="/search",result="error"} 1');
+      expect(metrics).not.toContain("q=USDC");
+    } finally {
+      errorSpy.mockRestore();
+    }
   });
 });

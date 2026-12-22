@@ -4,8 +4,20 @@ export type PartitionMetadata = {
   name: string;
   schema: string;
   parentTable: string;
-  rangeEnd: Date;
+  // Null when the partition name carries no readable date; such partitions
+  // are always skipped, never compressed or archived.
+  rangeEnd: Date | null;
   sizeBytes: number;
+};
+
+// Shape of one row from the partition listing query below. The SQL aliases
+// must match these field names exactly (quoted, so Postgres preserves the
+// camelCase); pg_total_relation_size returns bigint.
+export type PartitionQueryRow = {
+  name: string;
+  schema: string;
+  parentTable: string;
+  sizeBytes: number | bigint;
 };
 
 export type RetentionPlan = {
@@ -23,7 +35,23 @@ export function inferPartitionRangeEnd(name: string): Date | null {
   if (!match) return null;
 
   const [, year, month, day] = match;
-  return new Date(Date.UTC(parseInt(year, 10), parseInt(month, 10) - 1, day ? parseInt(day, 10) : 1));
+  const yearNum = parseInt(year, 10);
+  const monthNum = parseInt(month, 10);
+  const dayNum = day ? parseInt(day, 10) : 1;
+  if (monthNum < 1 || monthNum > 12 || dayNum < 1 || dayNum > 31) return null;
+
+  const date = new Date(Date.UTC(2000, monthNum - 1, dayNum));
+  date.setUTCFullYear(yearNum);
+  // Reject dates that are not real (e.g. month 13, February 30) instead of
+  // letting Date roll them over into a different month.
+  if (
+    date.getUTCFullYear() !== yearNum ||
+    date.getUTCMonth() !== monthNum - 1 ||
+    date.getUTCDate() !== dayNum
+  ) {
+    return null;
+  }
+  return date;
 }
 
 export function formatQualifiedIdentifier(identifier: string): string {
@@ -45,6 +73,10 @@ export function planPartitionRetention(
   const skipped: PartitionMetadata[] = [];
 
   for (const partition of partitions) {
+    if (!partition.rangeEnd) {
+      skipped.push(partition);
+      continue;
+    }
     const ageMonths = monthsBetween(partition.rangeEnd, now);
 
     if (ageMonths >= retentionWindowMonths) {
@@ -59,6 +91,29 @@ export function planPartitionRetention(
   return { compress, archive, skipped };
 }
 
+// Pure mapping from query rows to a retention plan, so it can be tested
+// with a fake query result and no database. A partition whose name has no
+// readable date keeps rangeEnd: null and lands in `skipped`.
+export function planPartitionRetentionFromRows(
+  rows: PartitionQueryRow[],
+  now: Date,
+  compressionWindowMonths = 3,
+  retentionWindowMonths = 6
+): RetentionPlan {
+  return planPartitionRetention(
+    rows.map((row) => ({
+      name: row.name,
+      schema: row.schema,
+      parentTable: row.parentTable,
+      rangeEnd: inferPartitionRangeEnd(row.name),
+      sizeBytes: Number(row.sizeBytes),
+    })),
+    now,
+    compressionWindowMonths,
+    retentionWindowMonths,
+  );
+}
+
 export async function runPartitionRetentionJob(options?: {
   compressionWindowMonths?: number;
   retentionWindowMonths?: number;
@@ -68,12 +123,12 @@ export async function runPartitionRetentionJob(options?: {
   const retentionWindowMonths = options?.retentionWindowMonths ?? 6;
   const now = options?.now ?? new Date();
 
-  const partitions = await prisma.$queryRaw<Array<{ name: string; schema: string; parentTable: string; sizeBytes: number }>>`
+  const partitions = await prisma.$queryRaw<PartitionQueryRow[]>`
     SELECT
       c.oid::regclass::text AS name,
       n.nspname AS schema,
-      p.relname AS parent_table,
-      pg_total_relation_size(c.oid) AS size_bytes
+      p.relname AS "parentTable",
+      pg_total_relation_size(c.oid) AS "sizeBytes"
     FROM pg_inherits i
     JOIN pg_class c ON c.oid = i.inhrelid
     JOIN pg_class p ON p.oid = i.inhparent
@@ -83,16 +138,25 @@ export async function runPartitionRetentionJob(options?: {
       AND c.relkind = 'r'
   `;
 
-  const plan = planPartitionRetention(
-    partitions.map((partition) => ({
-      ...partition,
-      rangeEnd: inferPartitionRangeEnd(partition.name) ?? new Date(0),
-      sizeBytes: Number(partition.sizeBytes ?? 0),
-    })),
+  if (partitions.length === 0) {
+    // Nothing to plan: do not write an empty RetentionJobRun row.
+    return { compressed: 0, archived: 0, reclaimedBytes: 0, skipped: 0 };
+  }
+
+  const plan = planPartitionRetentionFromRows(
+    partitions,
     now,
     compressionWindowMonths,
     retentionWindowMonths,
   );
+
+  for (const partition of plan.skipped) {
+    if (!partition.rangeEnd) {
+      console.warn(
+        `[retention] Skipping partition ${partition.name}: no date in its name, so its age cannot be determined`
+      );
+    }
+  }
 
   let reclaimedBytes = 0;
   let compressed = 0;

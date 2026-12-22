@@ -34,6 +34,7 @@ export function createSourceSwitcherWithConfig(config: SourceSwitcherConfig): So
           baseUrl: config.horizonUrl.replace(/\/$/, ""),
           eventPath: config.horizonEventsPath ?? "/events",
           fetchImpl: config.fetchImpl,
+          network: config.network,
         } satisfies HorizonSourceConfig)
       : null,
   ].filter(isTruthySource);
