@@ -142,6 +142,23 @@ describe("OHLC refresh startup wiring", () => {
     expect(process.exit).toHaveBeenCalledWith(0);
   });
 
+  it("warns once at start-up about an unrecognised NETWORKS entry and still starts (#452)", async () => {
+    process.env.NETWORKS = "testnet,mainet";
+    const warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+
+    await startService();
+
+    const lines = warn.mock.calls
+      .map((call) => String(call[0]))
+      .filter((line) => line.includes("mainet"));
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"level":"warn"');
+    expect(lines[0]).toContain("NETWORKS");
+    // The valid network is unaffected: start-up proceeds and the indexer starts.
+    expect(mockStartAllIndexers).toHaveBeenCalledTimes(1);
+    expect(process.exit).not.toHaveBeenCalled();
+  });
+
   it("refuses to start when the database is still behind after convergence", async () => {
     // `db push` reported success, but the verification still cannot find the
     // column. Serving would mean a route whose insert fails — the outage #277

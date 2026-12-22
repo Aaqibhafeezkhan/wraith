@@ -62,7 +62,11 @@ export function resolveNetwork(network?: Network): Network {
  * `NETWORKS=testnet,mainnet` opts into indexing both in one process.
  *
  * Unrecognised entries are dropped rather than throwing: a typo should not
- * take the whole indexer down, and the caller logs what it actually started.
+ * take the whole indexer down. They are not dropped silently, though — the
+ * start-up path reports {@link unrecognisedNetworkEntries} once, so
+ * `NETWORKS=testnet,mainet` says that `mainet` was ignored instead of leaving
+ * the operator believing both chains are indexed. This function itself stays
+ * silent because it is called on many requests.
  * An empty or entirely invalid list falls back to the configured network for
  * the same reason.
  */
@@ -77,4 +81,22 @@ export function enabledNetworks(): Network[] {
   // the same rows and fighting over the same cursor.
   const unique = [...new Set(parsed)];
   return unique.length > 0 ? unique : [currentNetwork()];
+}
+
+/**
+ * The `NETWORKS` entries that were not understood, as written, de-duplicated
+ * and in the order they appeared. Empty entries are not reported: a trailing
+ * comma is not a typo.
+ *
+ * Reporting is separate from {@link enabledNetworks} so the caller decides
+ * when to say it — once at start-up, not on every request that resolves the
+ * enabled set.
+ */
+export function unrecognisedNetworkEntries(): string[] {
+  const raw = process.env.NETWORKS ?? "";
+  const entries = raw
+    .split(",")
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0 && parseNetwork(entry) === null);
+  return [...new Set(entries)];
 }

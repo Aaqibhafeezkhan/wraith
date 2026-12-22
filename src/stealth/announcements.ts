@@ -14,6 +14,7 @@ import type { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { resolveNetwork, type Network } from "../network";
 import type { RawEvent } from "../rpc";
+import { parseContractIdList } from "../utils/contractIds";
 
 export const STEALTH_ANNOUNCEMENT_VERSION = 1;
 export const ANNOUNCEMENT_TOPIC_SYMBOL = "announce";
@@ -26,11 +27,15 @@ export const ANNOUNCEMENT_TOPIC_SYMBOL = "announce";
  */
 export function resolveStealthAnnouncerContractIds(network?: Network): string[] {
   const suffix = resolveNetwork(network).toUpperCase();
+  const perNetwork = `STEALTH_ANNOUNCER_CONTRACT_IDS_${suffix}`;
+  const variableName = process.env[perNetwork]
+    ? perNetwork
+    : "STEALTH_ANNOUNCER_CONTRACT_IDS";
   const raw =
-    process.env[`STEALTH_ANNOUNCER_CONTRACT_IDS_${suffix}`] ||
-    process.env.STEALTH_ANNOUNCER_CONTRACT_IDS ||
-    "";
-  return raw.split(",").map((s) => s.trim()).filter(Boolean);
+    process.env[perNetwork] || process.env.STEALTH_ANNOUNCER_CONTRACT_IDS || "";
+  // These ids join the RPC watch list, so they get the same validation and
+  // warn-once treatment as the SAC/NFT/LP lists.
+  return parseContractIdList(raw, variableName);
 }
 
 /**

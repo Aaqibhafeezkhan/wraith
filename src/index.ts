@@ -12,7 +12,7 @@ import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
-import { enabledNetworks } from "./network";
+import { enabledNetworks, unrecognisedNetworkEntries } from "./network";
 import { ExpoClient } from "./push/expoClient";
 import { createReceiptScheduler, type PushScheduler } from "./push/scheduler";
 import { isDatabaseUnreachable, onlyAddsUniqueConstraints, pushSchema } from "./schemaGuard";
@@ -38,6 +38,23 @@ async function main() {
   validateEnv();
 
   const bootId = randomUUID();
+
+  // A typo in NETWORKS (`testnet,mainet`) must not pass silently: the valid
+  // networks still run, but the operator is told once, here at start-up,
+  // which entries were ignored. `enabledNetworks()` itself stays silent
+  // because request paths call it repeatedly.
+  const unrecognisedNetworks = unrecognisedNetworkEntries();
+  if (unrecognisedNetworks.length > 0) {
+    logger.warn("networks.unrecognised_entries", {
+      route: "startup",
+      status: 0,
+      durationMs: 0,
+      requestId: bootId,
+      variable: "NETWORKS",
+      entries: unrecognisedNetworks,
+      enabledNetworks: enabledNetworks(),
+    });
+  }
 
   // ── What the database actually has ──────────────────────────────────────────
   // Record the migration-history finding first. Diagnostic only: this database
