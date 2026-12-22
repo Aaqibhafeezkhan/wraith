@@ -1,0 +1,15 @@
+.git/
+node_modules/
+dist/
+.env
+.env.local
+.env.development
+.env.production
+coverage/
+backups/
+tests/
+docs/
+
+# Keep .env.example: nothing in the build reads it, but it documents the
+# required environment and must not be accidentally excluded.
+!.env.example
