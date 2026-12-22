@@ -124,6 +124,11 @@ describe("OData rows + malformed input (#320)", () => {
     ["contractId eq CAAA", /single quotes/i],
     ["contains(ledger,'1')", /string fields/i],
     ["ledger gt 100 or ledger lt 50", /AND combinations/i],
+    ["constructor eq '2026-01-01'", /unsupported \$filter field/i],
+    ["__proto__ eq '2026-01-01'", /unsupported \$filter field/i],
+    ["contractId eq 'A' xor ledger eq '5'", /single quotes/i],
+    ["ledger gt 99999999999", /invalid numeric/i],
+    ["contractId eq 'a\0b'", /not allowed/i],
   ])("malformed %s is a 400 naming the problem", (filter, pattern) => {
     let err: unknown;
     try { parseODataFilter(filter, fields); } catch (e) { err = e; }

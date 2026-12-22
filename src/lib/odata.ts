@@ -72,7 +72,8 @@ function splitAndClauses(filter: string): string[] {
 }
 
 function parseStringLiteral(raw: string): string {
-  if (!raw.startsWith("'") || !raw.endsWith("'")) {
+  // One literal only: a quote inside it must be doubled.
+  if (!/^'(?:''|[^'])*'$/.test(raw)) {
     throw new ODataError("String values must be wrapped in single quotes.");
   }
 
@@ -111,12 +112,15 @@ function parseComparisonValue(field: string, rawValue: unknown, definition: Fiel
 
   if (definition.type === "number") {
     const normalized = String(rawValue).trim();
-    if (/^-?\d+$/.test(normalized)) return Number(normalized);
-    if (normalized.startsWith("'") && normalized.endsWith("'")) {
-      const unquoted = parseStringLiteral(normalized);
-      if (/^-?\d+$/.test(unquoted)) return Number(unquoted);
+    const digits = normalized.startsWith("'") && normalized.endsWith("'")
+      ? parseStringLiteral(normalized)
+      : normalized;
+    const value = Number(digits);
+    // Every number field is a 32-bit column; the database refuses a larger value.
+    if (!/^-?\d+$/.test(digits) || Math.abs(value) > 2_147_483_647) {
+      throw new ODataError(`Invalid numeric value for ${field}.`);
     }
-    throw new ODataError(`Invalid numeric value for ${field}.`);
+    return value;
   }
 
   const normalized = String(rawValue).trim();
@@ -139,6 +143,9 @@ export function parseODataFilter(
   if (normalized.length > MAX_ODATA_FILTER_LENGTH) {
     throw new ODataError(`$filter is too long (max ${MAX_ODATA_FILTER_LENGTH} characters).`);
   }
+  if (normalized.includes("\0")) {
+    throw new ODataError("$filter contains a character that is not allowed.");
+  }
 
   const clauses = splitAndClauses(normalized);
   if (clauses.length > MAX_ODATA_CLAUSES) {
@@ -148,7 +155,10 @@ export function parseODataFilter(
 
   const filters = clauses.map((clause) => {
     const parsed = parseClause(clause);
-    const definition = fields[parsed.field];
+    // Own keys only: `constructor` and `__proto__` exist on every object.
+    const definition = Object.prototype.hasOwnProperty.call(fields, parsed.field)
+      ? fields[parsed.field]
+      : undefined;
     if (!definition) {
       throw new ODataError(`Unsupported $filter field: ${parsed.field}`);
     }
