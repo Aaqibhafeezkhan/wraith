@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/Miracle656/wraith/clients/go/transfers"
@@ -113,11 +114,64 @@ func TestOutgoingAndForAddress(t *testing.T) {
 	}
 }
 
-func TestListParamsRepeatedEventType(t *testing.T) {
-	p := &transfers.ListParams{EventType: []string{"transfer", "mint"}}
-	got := p.Query()["eventType"]
-	if len(got) != 2 || got[0] != "transfer" || got[1] != "mint" {
-		t.Errorf("eventType = %v, want [transfer mint]", got)
+// The API reads eventType as one comma-separated value. For a repeated key it
+// keeps only the first, so every event type has to travel in a single entry.
+func TestListParamsEventTypeIsOneCommaSeparatedValue(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		// want is the eventType entries of the query; nil means the key is absent.
+		want    []string
+		encoded string
+	}{
+		{name: "two values", in: []string{"transfer", "mint"}, want: []string{"transfer,mint"}, encoded: "eventType=transfer%2Cmint"},
+		{name: "all four", in: []string{"transfer", "mint", "burn", "clawback"}, want: []string{"transfer,mint,burn,clawback"}, encoded: "eventType=transfer%2Cmint%2Cburn%2Cclawback"},
+		{name: "one value", in: []string{"burn"}, want: []string{"burn"}, encoded: "eventType=burn"},
+		{name: "empty string in the middle", in: []string{"transfer", "", "mint"}, want: []string{"transfer,mint"}, encoded: "eventType=transfer%2Cmint"},
+		{name: "empty strings at the ends", in: []string{"", "clawback", ""}, want: []string{"clawback"}, encoded: "eventType=clawback"},
+		{name: "only empty strings", in: []string{"", ""}, want: nil, encoded: ""},
+		{name: "empty list", in: []string{}, want: nil, encoded: ""},
+		{name: "nil list", in: nil, want: nil, encoded: ""},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			q := (&transfers.ListParams{EventType: tc.in}).Query()
+			got, present := q["eventType"]
+			if tc.want == nil {
+				if present {
+					t.Fatalf("eventType = %v, want the key to be absent", got)
+				}
+			} else if len(got) != len(tc.want) || got[0] != tc.want[0] {
+				t.Fatalf("eventType = %q, want exactly %q", got, tc.want)
+			}
+			if enc := q.Encode(); enc != tc.encoded {
+				t.Errorf("encoded query = %q, want %q", enc, tc.encoded)
+			}
+		})
+	}
+}
+
+// What the server does with the request: it takes the first eventType entry
+// and splits it on commas. Both event types must come out of that.
+func TestListSendsEveryEventTypeToTheServer(t *testing.T) {
+	var entries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entries = r.URL.Query()["eventType"]
+		_, _ = w.Write([]byte(`{"total":0,"limit":50,"offset":0,"nextCursor":null,"transfers":[]}`))
+	}))
+	defer srv.Close()
+
+	c := transfers.New(wraith.New(srv.URL))
+	params := &transfers.ListParams{EventType: []string{"transfer", "mint"}}
+	if _, err := c.Incoming(context.Background(), "GABC", params); err != nil {
+		t.Fatalf("Incoming: %v", err)
+	}
+
+	if len(entries) != 1 {
+		t.Fatalf("server saw %d eventType entries (%q), want 1", len(entries), entries)
+	}
+	if got := strings.Split(entries[0], ","); len(got) != 2 || got[0] != "transfer" || got[1] != "mint" {
+		t.Errorf("first entry split on commas = %q, want [transfer mint]", got)
 	}
 }
 
