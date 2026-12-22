@@ -245,6 +245,7 @@ export const statusResponseSchema = z.object({
       latestLedger: z.number().int().nullable(),
       lagLedgers: z.number().int().nullable(),
       running: z.boolean(),
+      state: z.enum(["running", "never_started", "stalled"]).optional(),
       reason: z.string().optional(),
     }).passthrough()
   ).optional(),
@@ -256,6 +257,13 @@ export const statusResponseSchema = z.object({
         "True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works.",
     }),
   }),
+  indexing: z.object({
+    state: z.enum(["running", "never_started", "stalled"]),
+    notRunning: z.array(z.object({
+      network: z.string(),
+      state: z.enum(["never_started", "stalled"]),
+    })),
+  }).optional(),
   dependencies: z.array(dependencyStatusSchema),
 }).passthrough();
 

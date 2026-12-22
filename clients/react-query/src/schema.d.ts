@@ -2163,6 +2163,8 @@ export interface paths {
                                     latestLedger: number | null;
                                     lagLedgers: number | null;
                                     running: boolean;
+                                    /** @enum {string} */
+                                    state?: "running" | "never_started" | "stalled";
                                     reason?: string;
                                 } & {
                                     [key: string]: unknown;
@@ -2173,6 +2175,15 @@ export interface paths {
                             rails: {
                                 /** @description True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works. */
                                 configured: boolean;
+                            };
+                            indexing?: {
+                                /** @enum {string} */
+                                state: "running" | "never_started" | "stalled";
+                                notRunning: {
+                                    network: string;
+                                    /** @enum {string} */
+                                    state: "never_started" | "stalled";
+                                }[];
                             };
                             dependencies: {
                                 name: string;

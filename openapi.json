@@ -3207,6 +3207,14 @@
                           "running": {
                             "type": "boolean"
                           },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "never_started",
+                              "stalled"
+                            ]
+                          },
                           "reason": {
                             "type": "string"
                           }
@@ -3239,6 +3247,45 @@
                       },
                       "required": [
                         "configured"
+                      ]
+                    },
+                    "indexing": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "never_started",
+                            "stalled"
+                          ]
+                        },
+                        "notRunning": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "network": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "never_started",
+                                  "stalled"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "network",
+                              "state"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "notRunning"
                       ]
                     },
                     "dependencies": {

@@ -13,6 +13,8 @@ import {
   runningNetworks,
   isIndexerRunning,
   getIndexerUnstartedReason,
+  getIndexerNetworkState,
+  refreshIndexerNetworkStates,
 } from "../indexer";
 import { getDependencyStatus, dependencyStatusBoundMs, railsConfigured } from "../dependencies";
 import { cacheStatus } from "../cache/redis";
@@ -48,6 +50,9 @@ export function createSystemRouter(): Router {
    */
   router.get("/metrics", async (_req: Request, res: Response, next: NextFunction) => {
     try {
+      // Recompute stalled/never-started at scrape time so a loop that went
+      // quiet since the last transition still alerts (#278).
+      if (typeof refreshIndexerNetworkStates === "function") refreshIndexerNetworkStates();
       const body = await renderMetrics();
       res.setHeader("Content-Type", metricsContentType);
       res.send(body);
@@ -208,6 +213,10 @@ export function createSystemRouter(): Router {
             !isRunning && typeof getIndexerUnstartedReason === "function"
               ? getIndexerUnstartedReason(net)
               : undefined;
+          const state =
+            typeof getIndexerNetworkState === "function"
+              ? getIndexerNetworkState(net)
+              : isRunning ? "running" : "never_started";
           return [
             net,
             {
@@ -216,6 +225,7 @@ export function createSystemRouter(): Router {
               lagLedgers:
                 tipLedger !== null ? tipLedger - (indexedLedger ?? tipLedger) : null,
               running: isRunning,
+              state,
               ...(unstartedReason ? { reason: unstartedReason } : {}),
               ...(loopStats[net] ?? {}),
             },
@@ -223,8 +233,18 @@ export function createSystemRouter(): Router {
         })
       );
       const byNetwork = Object.fromEntries(perNetwork);
+      // Top-level signal (#278): an enabled network that never started or has
+      // stalled must not hide behind ok:true/healthy. Still non-fatal — ok
+      // stays true and the API keeps serving (the naira rails never touch RPC).
+      const notRunning = perNetwork
+        .filter(([, v]) => v.state !== "running")
+        .map(([network, v]) => ({ network, state: v.state }));
+      const indexing = {
+        state: notRunning.length === 0 ? "running" : notRunning[0].state,
+        notRunning,
+      };
 
-      if (rpcSuccess && latestLedger !== null && dependencies.railsUsable) {
+      if (rpcSuccess && latestLedger !== null && dependencies.railsUsable && notRunning.length === 0) {
         res.json({
           ok: true,
           status: "healthy",
@@ -244,6 +264,7 @@ export function createSystemRouter(): Router {
           // the key is present, nothing about whether it works, and reading
           // it makes no provider call.
           rails: { configured: dependencies.railsConfigured },
+          indexing,
           dependencies,
           dependency_status_bound_ms: dependencyStatusBoundMs,
           cache: cacheStatus(),
@@ -273,6 +294,7 @@ export function createSystemRouter(): Router {
           // the key is present, nothing about whether it works, and reading
           // it makes no provider call.
           rails: { configured: dependencies.railsConfigured },
+          indexing,
           dependencies,
           dependency_status_bound_ms: dependencyStatusBoundMs,
           cache: cacheStatus(),
