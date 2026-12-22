@@ -232,7 +232,7 @@ describe("Telegram money-failure alerts", () => {
 
   it("logs startup status once without exposing the bot token or chat ID", () => {
     const { logger } = require("../logger") as typeof import("../logger");
-    const info = jest.spyOn(logger, "info").mockImplementation(() => undefined);
+    const info = jest.spyOn(logger, "info").mockImplementation(() => ({ timestamp: "", level: "info", event: "" }));
     logTelegramAlertStartup({} as NodeJS.ProcessEnv);
     logTelegramAlertStartup({} as NodeJS.ProcessEnv);
     expect(info).toHaveBeenCalledTimes(1);

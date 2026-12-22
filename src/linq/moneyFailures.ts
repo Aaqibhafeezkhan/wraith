@@ -120,6 +120,8 @@ export interface RecordMoneyFailureParams {
 export async function recordMoneyFailure(params: RecordMoneyFailureParams): Promise<void> {
   const { network, rail, kind, orderId, publicId, providerCode, message } = params;
 
+  // First, and in-process: if the database write below fails, the counter is
+  // still the alert. A database outage dims the table, not the signal.
   moneyFailuresTotal.inc({ network, rail, kind });
 
   const sendAlert = (firstSeen: Date) => {
@@ -159,6 +161,10 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
 
     if (row.occurrences === 1) sendAlert(row.createdAt);
   } catch (err) {
+    // Loud, because the incident record is now missing and only the metric
+    // above can still raise the alarm. The error's name only: a database
+    // error's message is not operator-facing prose and may carry details the
+    // console should not have either.
     console.error(
       `[money-failures] could not record ${kind} for order ${orderId}:`,
       (err as Error)?.name ?? "unknown error",
