@@ -239,6 +239,19 @@ export type LoopState = {
 
 const loops = new Map<Network, LoopState>();
 
+/**
+ * Whether the Horizon events fallback is explicitly opted into.
+ *
+ * `HORIZON_URL_MAINNET` on its own must not enable it: that variable is also
+ * the price-lookup endpoint (see `src/linq/coinPrice.ts`), so a deployment
+ * that set it for prices would silently gain a second indexing source it
+ * never asked for. Only the literal `true` opts in — `1`, `yes`, and an
+ * empty placeholder from `.env.example` all leave the fallback off.
+ */
+function horizonEventsFallbackEnabled(): boolean {
+  return process.env.HORIZON_EVENTS_FALLBACK?.trim().toLowerCase() === "true";
+}
+
 /** Build the isolated state for one network's loop. */
 export function createLoopState(network: Network): LoopState {
   const sacContractIds = resolveSacContractIds(network);
@@ -260,8 +273,14 @@ export function createLoopState(network: Network): LoopState {
     sourceSwitcher: createSourceSwitcherWithConfig({
       network,
       // Horizon is per-network for the same reason as RPC: one shared
-      // HORIZON_URL would let a failover cross chains.
-      horizonUrl: process.env[`HORIZON_URL_${suffix}`] ?? process.env.HORIZON_URL,
+      // HORIZON_URL would let a failover cross chains. And it is opt-in
+      // (see `horizonEventsFallbackEnabled`): a Horizon URL configured for
+      // price lookup is not consent to index from Horizon. `||`, not `??`:
+      // `.env.example` declares the per-network vars as empty placeholders,
+      // and an empty string must fall through to the shared var.
+      horizonUrl: horizonEventsFallbackEnabled()
+        ? process.env[`HORIZON_URL_${suffix}`] || process.env.HORIZON_URL || undefined
+        : undefined,
       horizonEventsPath: process.env.HORIZON_EVENTS_PATH,
       fetchImpl: (globalThis as { fetch?: (input: string, init?: unknown) => Promise<unknown> }).fetch as unknown as (
         input: string,
