@@ -551,6 +551,336 @@ instance can outlast that.
 
 ---
 
+## Runbook
+
+What to do when the naira rails misbehave in production. Every command below
+assumes `WRAITH_URL`, `METRICS_SCRAPE_TOKEN`, `OPS_TOKEN`, `DATABASE_URL`,
+`LINQ_API_KEY`, and (if overridden) `LINQ_BASE_URL` are exported in your shell.
+Default `LINQ_BASE_URL` is
+`https://confidential-brianna-uselinq-52e2b233.koyeb.app`.
+
+> **Data-handling rule during incidents.** Never paste a NIN, bank account
+> number, phone number, or meter number into an issue, chat, or shell history
+> that gets logged. Use `orderId` (or `publicId` for offramp) and `customerRef`
+> when coordinating with support or Linq.
+
+### 1. Provider outage (Linq 5xx, timeouts, or unreachable)
+
+#### How to tell it is happening
+
+- Clients receive `502` (`provider_error` / `provider_unreachable`) or `504`
+  (`provider_timeout`) on `/offramp/*` and `/ngn/*`.
+- Status reads (`GET /ngn/onramp/orders/:orderId`, `GET /ngn/bills/:orderId`)
+  return `200` with `"stale": true` and
+  `"reason": "Linq is unreachable; this is our last known status"`.
+- `provider_calls_total{outcome=~"5xx|timeout"}` climbs on `GET /metrics`, and
+  `provider_request_duration_seconds` piles up in the `15`–`40`s buckets.
+- Logs show `[reconcile] could not read ... order <id>` during periodic sweeps.
+
+#### What to check
+
+Check provider error and latency counters on `/metrics`:
+
+```bash
+curl -sS -H "Authorization: Bearer $METRICS_SCRAPE_TOKEN" \
+  "$WRAITH_URL/metrics" | grep -E '^(provider_calls_total|provider_request_duration_seconds_count|money_failures_total)'
+```
+
+Check recent money-affecting failures without touching the database:
+
+```bash
+curl -sS -H "Authorization: Bearer $OPS_TOKEN" \
+  "$WRAITH_URL/ops/failures?network=mainnet&limit=50"
+```
+
+List orders created during the outage window that have not reached a terminal
+state:
+
+```bash
+psql "$DATABASE_URL" -c "
+  SELECT 'offramp' AS rail, \"orderId\", \"publicId\", status, \"amountNGN\", \"createdAt\", \"updatedAt\"
+  FROM wraith.\"OfframpOrder\"
+  WHERE network = 'mainnet'
+    AND status NOT IN ('completed','complete','settled','disbursed','failed','timeout','expired','refunded','cancelled','canceled','reversed','rejected','success','successful')
+  UNION ALL
+  SELECT kind AS rail, \"orderId\", \"customerRef\" AS \"publicId\", status, \"amountNGN\", \"createdAt\", \"updatedAt\"
+  FROM wraith.\"NgnOrder\"
+  WHERE network = 'mainnet'
+    AND status NOT IN ('completed','complete','settled','disbursed','failed','timeout','expired','refunded','cancelled','canceled','reversed','rejected','success','successful')
+  ORDER BY \"createdAt\" DESC;
+"
+```
+
+#### What is safe to do
+
+- Wait for Linq to recover. Read-only status endpoints automatically serve
+  `stale: true` from our database while Linq is down.
+- Once `provider_calls_total{outcome="success"}` resumes, let the periodic
+  reconciliation job (`startOrderReconciliationJob`, every
+  `ORDER_RECONCILIATION_INTERVAL_MS`, default 60s) catch up open orders older
+  than `ORDER_RECONCILIATION_AGE_MS` (default 5m).
+- If an order hit `needsHuman = true` during a prolonged outage (after
+  `ORDER_RECONCILIATION_MAX_ATTEMPTS`, default 5), follow
+  [3. Order stuck in a non-terminal state](#3-order-stuck-in-a-non-terminal-state)
+  after Linq is healthy again.
+
+#### What is NOT safe
+
+- **Do not re-create an order on a user's behalf** because their create call
+  timed out or returned `502`/`504`. Linq may have created the first order
+  before dropping the response; placing a second order is how one payout
+  becomes two.
+- **Do not poll Linq in a tight loop to check if it is back.** All Veil users
+  share one `LINQ_API_KEY`; hammering the provider during recovery trips the
+  shared rate limit for everyone.
+- **Do not restart wraith repeatedly** hoping to clear provider errors. A crash
+  loop drops incoming webhooks from Linq while the process is down.
+
+---
+
+### 2. Dropped webhook
+
+Webhooks are a push from Linq to `POST /webhooks/linq`. If wraith is down
+(e.g. during a crash loop), `LINQ_WEBHOOK_SECRET` is mismatched, or database
+reconciliation throws after the `200` acknowledgement, the order row stays in
+its pre-terminal status (`initiated`, `processing`, etc.) even though Linq
+settled or failed it.
+
+#### How to tell it is happening
+
+- `orders_created_total` increases, but `orders_terminal_total` stays flat.
+- `GET /ops/failures?kind=reconcile_failed` shows rows with
+  `Webhook event "..." for order ... could not be reconciled`.
+- Logs show `[linq] failed to reconcile webhook:` or a spike in `401` responses
+  on `POST /webhooks/linq` (`http_requests_total{route="/webhooks/linq",status="401"}`).
+- Users report that a transfer or bill completed (or failed) at their bank or
+  biller, while their order status in wraith never moved.
+
+#### What to check
+
+Check webhook HTTP status codes and reconciliation failure counters:
+
+```bash
+curl -sS -H "Authorization: Bearer $METRICS_SCRAPE_TOKEN" \
+  "$WRAITH_URL/metrics" | grep -E '(route="/webhooks/linq"|orders_created_total|orders_terminal_total|money_failures_total)'
+```
+
+Check `reconcile_failed` records in `/ops/failures`:
+
+```bash
+curl -sS -H "Authorization: Bearer $OPS_TOKEN" \
+  "$WRAITH_URL/ops/failures?kind=reconcile_failed&limit=50"
+```
+
+Ask Linq directly what it thinks happened to a specific order (read-only):
+
+```bash
+# Offramp order
+curl -sS -H "X-API-Key: $LINQ_API_KEY" \
+  "${LINQ_BASE_URL:-https://confidential-brianna-uselinq-52e2b233.koyeb.app}/b2b/status?id=$ORDER_ID"
+
+# Onramp order (both customerRef and orderId are required)
+curl -sS -H "X-API-Key: $LINQ_API_KEY" \
+  "${LINQ_BASE_URL:-https://confidential-brianna-uselinq-52e2b233.koyeb.app}/b2b/onramp/status?customerRef=$CUSTOMER_REF&orderId=$ORDER_ID"
+
+# Bill order (both customerRef and orderId are required)
+curl -sS -H "X-API-Key: $LINQ_API_KEY" \
+  "${LINQ_BASE_URL:-https://confidential-brianna-uselinq-52e2b233.koyeb.app}/b2b/bills/status?customerRef=$CUSTOMER_REF&orderId=$ORDER_ID"
+```
+
+#### What is safe to do
+
+- If `POST /webhooks/linq` is returning `401`, verify `LINQ_WEBHOOK_SECRET`
+  matches the secret configured in Linq and redeploy.
+- For missed events on existing rows, let the periodic reconciliation sweep
+  resolve them automatically (it calls the same `reconcileOfframpOrder` /
+  `reconcileNgnOrder` functions the webhook uses), or trigger one bounded sweep
+  manually from a shell with `DATABASE_URL` and `LINQ_API_KEY` set:
+
+```bash
+npx ts-node -e "import { runOrderReconciliationJob } from './src/jobs/orderReconciliation'; runOrderReconciliationJob().then(r => { console.log(r); process.exit(0); });"
+```
+
+- If Linq's webhook retry is available, re-delivering the webhook is safe:
+  `POST /webhooks/linq` is idempotent per `(network, orderId)` and ignores late
+  non-terminal events on already-finished orders.
+
+#### What is NOT safe
+
+- **Do not disable signature verification** or remove `express.raw()` on
+  `POST /webhooks/linq` to "get webhooks flowing". The endpoint is public and
+  its events assert that money moved; accepting unverified bodies lets anyone
+  forge settled payouts.
+- **Do not insert a new row into `OfframpOrder` or `NgnOrder` by hand** for a
+  `[linq] webhook for unknown order <id>` log line without first confirming
+  with Linq that the order was paid and belongs to a Veil user. Unpaid orphan
+  orders from retried creates are expected to be unknown and ignored.
+
+---
+
+### 3. Order stuck in a non-terminal state
+
+An order that stays in `initiated`, `processing`, `pending`, or
+`refund_pending` past `ORDER_RECONCILIATION_MAX_ATTEMPTS` (default 5 sweeps) is
+flagged with `needsHuman = true` so the sweep stops spending the shared Linq
+rate limit on it.
+
+#### How to tell it is happening
+
+- `[reconcile]` logs show `flagged=<n>` with `n > 0`.
+- Rows in `wraith."OfframpOrder"` or `wraith."NgnOrder"` have
+  `"needsHuman" = true`.
+- A user reports an order has been "processing" well past `expiresAt` or after
+  they already sent funds.
+
+#### What to check
+
+List all orders currently flagged for human review:
+
+```bash
+psql "$DATABASE_URL" -c "
+  SELECT 'offramp' AS rail, \"orderId\", \"publicId\", status, \"reconciliationAttempts\", \"lastReconciledAt\", \"createdAt\"
+  FROM wraith.\"OfframpOrder\"
+  WHERE \"needsHuman\" = true
+  UNION ALL
+  SELECT kind AS rail, \"orderId\", \"customerRef\" AS \"publicId\", status, \"reconciliationAttempts\", \"lastReconciledAt\", \"createdAt\"
+  FROM wraith.\"NgnOrder\"
+  WHERE \"needsHuman\" = true
+  ORDER BY \"createdAt\" ASC;
+"
+```
+
+Check Linq's live status for the specific `orderId` using the `curl` commands
+in [2. Dropped webhook](#2-dropped-webhook).
+
+#### What is safe to do
+
+- **If Linq now reports a terminal status** (`completed`, `settled`, `failed`,
+  `expired`, `refunded`, etc.): reset the flag and attempt counter on that
+  single row so the next reconciliation sweep applies Linq's status through the
+  normal reconciliation path (which also updates `settledNGN`,
+  `settledStableCoin`, and metrics):
+
+```bash
+# Offramp
+psql "$DATABASE_URL" -c "
+  UPDATE wraith.\"OfframpOrder\"
+  SET \"needsHuman\" = false, \"reconciliationAttempts\" = 0
+  WHERE network = 'mainnet' AND \"orderId\" = '$ORDER_ID';
+"
+
+# Onramp or bill
+psql "$DATABASE_URL" -c "
+  UPDATE wraith.\"NgnOrder\"
+  SET \"needsHuman\" = false, \"reconciliationAttempts\" = 0
+  WHERE network = 'mainnet' AND \"orderId\" = '$ORDER_ID';
+"
+```
+
+  Then wait for the next 60s tick or run one manual sweep with the
+  `runOrderReconciliationJob()` command above.
+
+- **If Linq still reports a non-terminal status** (e.g. `processing` or
+  `refund_pending`) after the user has already paid: leave the row flagged
+  `needsHuman = true` and escalate the `orderId` (and `customerRef` for
+  onramp/bills) to Linq support.
+
+#### What is NOT safe
+
+- **Do not re-create the order or tell the user to pay again** while the
+  original order is non-terminal at Linq. If the first order settles later, the
+  user is paid or charged twice.
+- **Do not manually `UPDATE ... SET status = 'failed'` (or `'completed'`) in
+  Postgres without confirming that exact terminal state at Linq first.**
+  Forcing a terminal status locally hides an open order from the reconciliation
+  sweep, skips `orders_terminal_total` / `MoneyFailure` bookkeeping, and causes
+  wraith and Linq to disagree about whether money moved.
+- **Do not delete rows from `OfframpOrder` or `NgnOrder` to "clear" stuck
+  orders.** Deleting an `OfframpOrder` row destroys its `idempotencyKey`
+  record, allowing a client retry to create a duplicate payout, and erases the
+  audit trail for real naira movements.
+
+---
+
+### 4. Rate limit being hit
+
+There are two distinct `429` limits:
+
+1. **Provider limit (`code: "rate_limited"`):** Linq's limit on our single
+   shared `LINQ_API_KEY`. Every Veil user shares this budget.
+2. **Wraith's own limit (`code: "veil_rate_limited"`):** Per-IP/route limits
+   enforced by `express-rate-limit` (e.g. failed order lookups).
+
+#### How to tell it is happening
+
+- Clients receive `429` with `code: "rate_limited"` (provider) or
+  `code: "veil_rate_limited"` (wraith).
+- On `GET /metrics`:
+  - `provider_rate_limit_total{disposition="absorbed"}` rising is the early
+    warning — our internal retry waited out a 429 and succeeded, so users did
+    not see it yet.
+  - `provider_rate_limit_total{disposition="surfaced"}` rising means retries
+    were exhausted and users are actively being rejected.
+  - `provider_rate_limit_wait_seconds` shows how long Linq asked us to wait via
+    `Retry-After`.
+  - `provider_calls_total{outcome="429"}` shows which Linq endpoint is driving
+    the traffic.
+
+#### What to check
+
+Inspect rate-limit counters by operation and disposition:
+
+```bash
+curl -sS -H "Authorization: Bearer $METRICS_SCRAPE_TOKEN" \
+  "$WRAITH_URL/metrics" | grep -E '^(provider_rate_limit_total|provider_rate_limit_wait_seconds|provider_calls_total\{.*outcome="429")'
+```
+
+Check whether our own limiter (`429` on HTTP routes without matching
+`provider_calls_total{outcome="429"}`) is what fired:
+
+```bash
+curl -sS -H "Authorization: Bearer $METRICS_SCRAPE_TOKEN" \
+  "$WRAITH_URL/metrics" | grep -E '^http_requests_total\{.*status="429"'
+```
+
+#### What is safe to do
+
+- **If `provider_rate_limit_total` is spiking:**
+  - Identify the hottest `operation` / `endpoint` from the metrics above.
+  - Reduce background provider traffic first by raising
+    `ORDER_RECONCILIATION_INTERVAL_MS` or lowering
+    `ORDER_RECONCILIATION_MAX_PROVIDER_CALLS` (default `10`), or pause the
+    sweep temporarily by setting `ORDER_RECONCILIATION_INTERVAL_MS=0` and
+    redeploying.
+  - Check for a misbehaving client polling `/ngn/onramp/rate` or status routes
+    aggressively (remember: `/ngn/onramp/rate` is never cached).
+  - If legitimate user traffic is saturating the shared key, request a higher
+    rate limit from Linq.
+- **If `veil_rate_limited` is spiking** with no corresponding provider `429`s:
+  - Check whether a single IP is probing unknown order IDs (lookup routes count
+    only failed lookups via `skipSuccessfulRequests`). Tune
+    `OFFRAMP_LOOKUP_MAX_FAILURES` / `OFFRAMP_LOOKUP_WINDOW_MS` only if
+    legitimate clients are being tripped.
+
+#### What is NOT safe
+
+- **Do not run manual `curl` probes against `/ngn/onramp/rate` or Linq
+  endpoints to "test if the 429 is gone".** Even four manual probes of
+  `/ngn/onramp/rate` have tripped Linq's `429 rate_limited` in the past, and
+  every probe eats the same shared key budget as live users. Watch
+  `provider_rate_limit_total` on `/metrics` instead.
+- **Do not blindly increase `RATE_LIMIT_RETRIES` or `MAX_RETRY_DELAY_MS`** past
+  the 35s `TOTAL_BUDGET_MS` ceiling. Retries that outlast the client timeout
+  (20–40s) cause clients to give up and retry on their own, multiplying load on
+  an already-throttled key.
+- **Do not cache `GET /ngn/onramp/rate`** as a quick fix for rate limits. That
+  rate is locked into the order the user is about to create; serving a stale
+  rate causes Linq to reject orders (`AmountStableCoin and rate do not match
+  the current market rate`) — and every rejected order still starts Linq's
+  order-creation cooldown.
+
+---
+
 ## Environment
 
 | Variable | Required | Purpose |
