@@ -45,9 +45,10 @@ To prevent accidental client leaks, misconfigurations, or malicious coercion:
 
 ## 3. API Reference
 
-### `GET /stealth/announcements` (alias: `GET /announcements`)
+### `GET /stealth/announcements`
 
-Retrieve stealth payment announcements by ledger range.
+Retrieve stealth payment announcements by ledger range. This is the only path:
+there is no alias, and `GET /announcements` answers 404.
 
 #### Query Parameters
 | Parameter | Type | Required | Description |
@@ -56,7 +57,7 @@ Retrieve stealth payment announcements by ledger range.
 | `toLedger` | integer | No | End ledger sequence (inclusive). If supplied, must be $\ge \text{fromLedger}$. |
 | `viewTag` | integer | No | 1-byte view tag filter ($0$ to $255$). Omit to fetch all announcements in range. |
 | `limit` | integer | No | Maximum items to return ($1$ to $200$, default: $50$). |
-| `cursor` | string | No | Opaque pagination cursor from a previous response. |
+| `cursor` | string | No | The `nextCursor` of the previous page, sent back unchanged. See [Pagination](#pagination). |
 | `network` | string | No | Network selector (`testnet` or `mainnet`). |
 
 #### Response (`200 OK`)
@@ -78,11 +79,73 @@ Retrieve stealth payment announcements by ledger range.
   ],
   "fromLedger": 100000,
   "toLedger": 110000,
-  "limit": 50,
-  "nextCursor": "MTA0Mg==",
-  "hasMore": false
+  "limit": 1,
+  "nextCursor": "eyJsZWRnZXIiOjEwNTIzMCwiaWQiOjEwNDJ9",
+  "hasMore": true
 }
 ```
+
+This is a middle page, for a request with `limit=1`: it holds one row, and
+more rows follow.
+
+#### Pagination
+
+Rows are ordered by ledger, then by `id`. Read the feed like this:
+
+1. Send the request with no `cursor`.
+2. While `hasMore` is `true`, send the same request again with
+   `cursor=<nextCursor>`. Keep `fromLedger`, `toLedger` and `viewTag` the same.
+3. Stop on the last page. It has `"hasMore": false` and `"nextCursor": null`.
+   It can hold rows, or none.
+
+A cursor says where the page ended: the ledger **and** the `id` of its last
+row. It is the JSON text `{"ledger":105230,"id":1042}`, encoded as base64url
+with no padding. For the row above that gives `eyJsZWRnZXIiOjEwNTIzMCwiaWQiOjEwNDJ9`,
+and you can read it back:
+
+```bash
+node -e "console.log(Buffer.from('eyJsZWRnZXIiOjEwNTIzMCwiaWQiOjEwNDJ9', 'base64url').toString())"
+# {"ledger":105230,"id":1042}
+```
+
+Treat it as opaque all the same: send back what you received, and do not build
+one yourself.
+
+#### Errors
+
+A cursor that this feed did not issue is refused. The id alone (`MTA0Mg==`,
+which is the text `1042`) is such a cursor.
+
+```json
+{
+  "error": "cursor is not valid. Use the nextCursor from the previous page.",
+  "code": "invalid_cursor"
+}
+```
+
+The status is `400`. When a client gets `invalid_cursor` it must **not** start
+again from the first page: the server would answer with the same rows, the
+client would reach the same bad cursor, and the scan would loop for ever. Stop,
+report the error, and continue from the last `nextCursor` that was accepted.
+
+#### An empty feed: `STEALTH_ANNOUNCER_CONTRACT_IDS`
+
+The feed stays empty until the server is told which announcer contracts to
+believe. Any contract can emit an event that looks like an announcement, so
+only events from the contracts in this list are stored and served.
+
+| Variable | Read for |
+| :--- | :--- |
+| `STEALTH_ANNOUNCER_CONTRACT_IDS_TESTNET` | testnet only |
+| `STEALTH_ANNOUNCER_CONTRACT_IDS_MAINNET` | mainnet only |
+| `STEALTH_ANNOUNCER_CONTRACT_IDS` | either network, when its own variable is empty |
+
+Each is a comma-separated list of contract ids. There is no default: with all
+of them empty, nothing is stored. A server that never had the list set has no
+rows, so every request answers `200` with `"announcements": []`,
+`"hasMore": false` and `"nextCursor": null`. An empty answer therefore does not
+prove that nobody was paid. It can also mean that this server was never
+configured to read announcements.
 
 ---
 
