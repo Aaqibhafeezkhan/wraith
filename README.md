@@ -1305,15 +1305,20 @@ The other routes need the secret the subscription was created with, as
 
 | Status | Code | Meaning |
 | ------ | ---- | ------- |
-| `401`  | `unauthorized` | No secret was sent. On `GET /webhooks` also: no subscription was created with it. |
+| `401`  | `unauthorized` | No secret was sent. On `GET /webhooks` also: no subscription was created with it, for example because you deleted your last one. |
 | `404`  | `not_found` | Unknown id, or the secret is not the one of this subscription. The two answers are the same. |
-| `429`  | `veil_rate_limited` | Too many failed requests from this IP: 10 per 15 minutes by default. Successful ones do not count. |
+| `429`  | `veil_rate_limited` | Too many `401` and `404` answers from this IP: 10 per 15 minutes by default. After that all three routes refuse it, the right secret included, until the window ends. |
+
+Requests with the right secret do not count, however many you send at once. Do
+not repeat a request after a `401` or a `404`: the answer stays the same, and
+each one counts.
 
 Choose a long random secret, for example with `openssl rand -hex 32`, use a
 different one for each application, and keep it: a lost secret cannot be read
 back. It has to fit in a request header, so stay well under 8 KB and use no line
-breaks. White space at its start and end is ignored in the header. Text outside
-ASCII is sent as UTF-8.
+breaks. White space at its start and end is ignored, so a secret of white space
+only signs deliveries but opens none of the other routes. Text outside ASCII is
+sent as UTF-8.
 
 **`POST /webhooks` body**
 

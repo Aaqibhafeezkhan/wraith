@@ -3648,7 +3648,7 @@ export interface paths {
         put?: never;
         /**
          * Create a webhook subscription
-         * @description Open to everybody. Keep the `secret`: it signs the deliveries, and the other webhook routes ask for it as `Authorization: Bearer <secret>`. Choose a long random one, such as the output of `openssl rand -hex 32`.
+         * @description Open to everybody. Keep the `secret`: it signs the deliveries, and the other webhook routes ask for it as `Authorization: Bearer <secret>`. Choose a long random one, such as the output of `openssl rand -hex 32`. White space at its start and end is ignored, so one of white space only does not work on those routes.
          */
         post: {
             parameters: {

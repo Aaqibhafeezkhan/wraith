@@ -214,9 +214,14 @@ describe("GET /webhooks", () => {
 
   beforeEach(() => {
     process.env.OPS_TOKEN = operator;
-    prisma.webhookSubscription.findMany.mockReset().mockResolvedValue([
-      row(1, OWN_SECRET), row(2, OTHER_SECRET), row(3, OWN_SECRET),
-    ]);
+    const rows = [row(1, OWN_SECRET), row(2, OTHER_SECRET), row(3, OWN_SECRET)];
+    // Gives the rows and the columns that were asked for, like the database.
+    prisma.webhookSubscription.findMany.mockReset().mockImplementation(
+      async ({ select, where }: { select: object; where?: { id: { in: number[] } } }) =>
+        rows
+          .filter(({ id }) => where === undefined || where.id.in.includes(id))
+          .map((full) => Object.fromEntries(Object.entries(full).filter(([key]) => key in select))),
+    );
     app = newApp();
   });
   afterEach(() => {
@@ -232,6 +237,29 @@ describe("GET /webhooks", () => {
     expect(res.text).not.toContain(OWN_SECRET);
     expect(res.text).not.toContain(OTHER_SECRET);
     expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("loads the full rows of the caller only", async () => {
+    await supertest(app).get("/webhooks").set("Authorization", `Bearer ${OWN_SECRET}`);
+
+    const [[first], [second]] = prisma.webhookSubscription.findMany.mock.calls;
+    expect(first.select).toEqual({ id: true, secret: true });
+    expect(second.where).toEqual({ id: { in: [1, 3] } });
+    expect(second.select).not.toHaveProperty("secret");
+  });
+
+  it("counts requests without the right secret, and no others", async () => {
+    const list = (secret: string) =>
+      supertest(app).get("/webhooks").set("Authorization", `Bearer ${secret}`);
+
+    const own = await Promise.all(Array.from({ length: 20 }, () => list(OWN_SECRET)));
+    expect(own.map((res) => res.status)).toEqual(Array(20).fill(200));
+
+    for (let i = 0; i < 10; i++) {
+      expect((await list(`guess-${i}`)).status).toBe(401);
+    }
+    expect((await list("guess")).status).toBe(429);
+    expect((await list(OWN_SECRET)).status).toBe(429);
   });
 
   it("gives the operator all of them, without reading the secrets", async () => {
@@ -352,10 +380,72 @@ describe.each([
     expect(res.body.code).toBe("veil_rate_limited");
   });
 
-  it("does not count the calls of the holder", async () => {
+  it("does not count the calls of the holder, one by one or together", async () => {
     for (let i = 0; i < 12; i++) {
       expect((await send(1, `Bearer ${OWN_SECRET}`)).status).toBe(200);
     }
+    const together = await Promise.all(
+      Array.from({ length: 20 }, () => send(1, `Bearer ${OWN_SECRET}`)),
+    );
+    expect(together.map((res) => res.status)).toEqual(Array(20).fill(200));
+    expect((await send(1, `Bearer ${OWN_SECRET}`)).status).toBe(200);
+  });
+
+  it("limits wrong secrets that are sent together in the same way", async () => {
+    const answers = await Promise.all(
+      Array.from({ length: 25 }, (_, i) => send(1, `Bearer guess-${i}`)),
+    );
+    const count = (status: number) => answers.filter((res) => res.status === status).length;
+
+    expect(count(404)).toBe(10);
+    expect(count(429)).toBe(15);
+  });
+
+  it("counts failures that arrive while a right secret is being looked up", async () => {
+    let release = () => {};
+    const started = new Promise<void>((lookupStarted) => {
+      prisma.webhookSubscription.findUnique.mockImplementationOnce(() => {
+        lookupStarted();
+        return new Promise((resolve) => {
+          release = () => resolve({ secret: OWN_SECRET });
+        });
+      });
+    });
+    const early = send(1, `Bearer ${OWN_SECRET}`).then((res) => res.status);
+    await started;
+    for (let i = 0; i < 10; i++) {
+      expect((await send(1, `Bearer guess-${i}`)).status).toBe(404);
+    }
+    release();
+
+    expect(await early).toBe(429);
+    expect(prisma.webhookSubscription.delete).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+});
+
+describe("the end of the window for wrong secrets", () => {
+  afterEach(() => {
+    delete process.env.WEBHOOK_LOOKUP_WINDOW_MS;
+    delete process.env.WEBHOOK_LOOKUP_MAX_FAILURES;
+    prisma.webhookSubscription.findUnique.mockReset();
+  });
+
+  it("lets the holder in again", async () => {
+    process.env.WEBHOOK_LOOKUP_WINDOW_MS = "1000";
+    process.env.WEBHOOK_LOOKUP_MAX_FAILURES = "1";
+    prisma.webhookSubscription.findUnique.mockReset().mockResolvedValue({ secret: OWN_SECRET });
+    const app = newApp();
+    const read = (secret: string) =>
+      supertest(app).get("/webhooks/1/deliveries").set("Authorization", `Bearer ${secret}`);
+
+    expect((await read(OTHER_SECRET)).status).toBe(404);
+    const refused = await read(OWN_SECRET);
+    expect(refused.status).toBe(429);
+    expect(refused.headers["retry-after"]).toBeDefined();
+
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    expect((await read(OWN_SECRET)).status).toBe(200);
   });
 });
 

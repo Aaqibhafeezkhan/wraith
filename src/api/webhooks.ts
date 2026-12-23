@@ -1,6 +1,6 @@
 import { when } from "../prismaWhen";
 import { Router, Request, Response, NextFunction } from "express";
-import rateLimit, { type RateLimitRequestHandler } from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
 import { parseOr400 } from "../openapi/validation";
@@ -44,19 +44,32 @@ const SUBSCRIPTION_FIELDS = {
 /** The largest id the `Int` column can hold. A larger one cannot exist. */
 const MAX_ID = 2_147_483_647;
 
+/** Limits how many requests without the right secret a caller may make. */
+export interface WebhookLookupLimiter {
+  /** Has the caller no failures left? Answers 429 then. Counts nothing before that. */
+  refused(req: Request, res: Response): Promise<boolean>;
+  /** Counts one failure. Answers 429 and gives true when it was one too many. */
+  failed(req: Request, res: Response): Promise<boolean>;
+}
+
+/** One budget per address, or per network for IPv6: the default of the package. */
+const callerKey = (req: Request): string => ipKeyGenerator(req.ip ?? "");
+
 /**
- * Limits how many secrets a client may get wrong.
+ * The limiter of the routes that ask for a secret. Separate from the app-wide
+ * one, which counts every request and is too generous for a credential check.
  *
- * Only failed requests count (`skipSuccessfulRequests`), so reading your own
- * delivery log never spends the budget. Separate from the app-wide limiter,
- * which counts every request and is too generous for a credential check. The
- * offramp order lookup works the same way.
+ * `express-rate-limit` keeps the count and writes the 429, but it is not mounted
+ * as a middleware. There it counts a request on arrival and takes it back after
+ * a good answer, so many good requests at the same moment would use up the
+ * budget. Here the route reports a failure once it knows of one.
  */
-export function createWebhookLookupLimiter(): RateLimitRequestHandler {
-  return rateLimit({
+export function createWebhookLookupLimiter(): WebhookLookupLimiter {
+  const limit = readLimitEnv("WEBHOOK_LOOKUP_MAX_FAILURES", { defaultValue: 10, ...MAX_REQUESTS_RANGE });
+  const limiter = rateLimit({
     windowMs: readLimitEnv("WEBHOOK_LOOKUP_WINDOW_MS", { defaultValue: 900_000, ...WINDOW_MS_RANGE }),
-    limit: readLimitEnv("WEBHOOK_LOOKUP_MAX_FAILURES", { defaultValue: 10, ...MAX_REQUESTS_RANGE }),
-    skipSuccessfulRequests: true,
+    limit,
+    keyGenerator: callerKey,
     standardHeaders: true,
     legacyHeaders: false,
     message: {
@@ -64,6 +77,27 @@ export function createWebhookLookupLimiter(): RateLimitRequestHandler {
       code: "veil_rate_limited",
     },
   });
+
+  async function failed(req: Request, res: Response): Promise<boolean> {
+    let withinLimit = false;
+    let problem: unknown;
+    await limiter(req, res, (err?: unknown) => {
+      withinLimit = true;
+      problem = err;
+    });
+    if (problem) throw problem;
+    return !withinLimit;
+  }
+
+  async function refused(req: Request, res: Response): Promise<boolean> {
+    const count = await limiter.getKey(callerKey(req));
+    // The store can still hold the count of a window that has ended.
+    const failures =
+      count?.resetTime && count.resetTime.getTime() > Date.now() ? count.totalHits : 0;
+    return failures >= limit && (await failed(req, res));
+  }
+
+  return { refused, failed };
 }
 
 function sendUnauthorized(res: Response): void {
@@ -77,10 +111,17 @@ function sendUnauthorized(res: Response): void {
  * A request with no secret gets a 401 before the id is looked up. An id that
  * does not exist and an id whose secret is another one get the same 404.
  */
-async function ownsSubscription(req: Request, res: Response, id: number): Promise<boolean> {
+async function ownsSubscription(
+  req: Request,
+  res: Response,
+  id: number,
+  lookups: WebhookLookupLimiter,
+): Promise<boolean> {
+  if (await lookups.refused(req, res)) return false;
+
   const secret = presentedSecret(req);
   if (!secret) {
-    sendUnauthorized(res);
+    if (!(await lookups.failed(req, res))) sendUnauthorized(res);
     return false;
   }
   const existing =
@@ -88,17 +129,32 @@ async function ownsSubscription(req: Request, res: Response, id: number): Promis
       ? await prisma.webhookSubscription.findUnique({ where: { id }, select: { secret: true } })
       : null;
   if (!secretMatches(secret, existing?.secret)) {
-    sendError(res, 404, "not_found", "Subscription not found");
+    if (!(await lookups.failed(req, res))) {
+      sendError(res, 404, "not_found", "Subscription not found");
+    }
     return false;
   }
-  return true;
+  // Asked again: requests sent together all pass the first question, and the
+  // failures among them count before a right secret is answered.
+  return !(await lookups.refused(req, res));
+}
+
+/**
+ * The ids of the subscriptions created with this secret.
+ *
+ * Compared here and not in the query: a database compares text until the first
+ * difference, which is not constant time.
+ */
+async function idsWithSecret(secret: string): Promise<number[]> {
+  const rows = await prisma.webhookSubscription.findMany({ select: { id: true, secret: true } });
+  return rows.filter((row) => secretMatches(secret, row.secret)).map((row) => row.id);
 }
 
 export function createWebhooksRouter(
-  options: { lookupLimiter?: RateLimitRequestHandler } = {},
+  options: { lookupLimiter?: WebhookLookupLimiter } = {},
 ): Router {
   const router = Router();
-  const lookupLimiter = options.lookupLimiter ?? createWebhookLookupLimiter();
+  const lookups = options.lookupLimiter ?? createWebhookLookupLimiter();
 
   // ── POST /webhooks ──────────────────────────────────────────────────────────
   /**
@@ -177,10 +233,10 @@ export function createWebhooksRouter(
    */
   router.get(
     "/",
-    lookupLimiter,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         res.setHeader("Cache-Control", "no-store");
+        if (await lookups.refused(req, res)) return;
 
         if (isOperator(req)) {
           const subs = await prisma.webhookSubscription.findMany({
@@ -192,34 +248,20 @@ export function createWebhooksRouter(
         }
 
         const secret = presentedSecret(req);
-        if (!secret) {
-          sendUnauthorized(res);
+        const ids = secret ? await idsWithSecret(secret) : [];
+        if (ids.length === 0) {
+          if (!(await lookups.failed(req, res))) sendUnauthorized(res);
           return;
         }
+        // Asked again, for the same reason as in `ownsSubscription`.
+        if (await lookups.refused(req, res)) return;
 
-        // Compared here and not in the query: a database compares text until
-        // the first difference, which is not constant time.
-        const rows = await prisma.webhookSubscription.findMany({
+        const own = await prisma.webhookSubscription.findMany({
+          where: { id: { in: ids } },
           orderBy: { id: "asc" },
-          select: { ...SUBSCRIPTION_FIELDS, secret: true },
+          select: SUBSCRIPTION_FIELDS,
         });
-        const own = rows.filter((row) => secretMatches(secret, row.secret));
-        if (own.length === 0) {
-          sendUnauthorized(res);
-          return;
-        }
-
-        // Written field by field, so the secret cannot ride along.
-        res.json({
-          subscriptions: own.map((row) => ({
-            id:        row.id,
-            url:       row.url,
-            filter:    row.filter,
-            active:    row.active,
-            createdAt: row.createdAt,
-            updatedAt: row.updatedAt,
-          })),
-        });
+        res.json({ subscriptions: own });
       } catch (err) {
         next(err);
       }
@@ -235,7 +277,6 @@ export function createWebhooksRouter(
    */
   router.delete(
     "/:id",
-    lookupLimiter,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const parsed = parseOr400(webhookDeleteParamsSchema, req.params, res);
@@ -243,7 +284,7 @@ export function createWebhooksRouter(
         const { id } = parsed;
 
         res.setHeader("Cache-Control", "no-store");
-        if (!(await ownsSubscription(req, res, id))) return;
+        if (!(await ownsSubscription(req, res, id, lookups))) return;
 
         await prisma.webhookSubscription.delete({ where: { id } });
         res.json({ ok: true });
@@ -267,7 +308,6 @@ export function createWebhooksRouter(
    */
   router.get(
     "/:id/deliveries",
-    lookupLimiter,
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const params = parseOr400(webhookDeliveriesParamsSchema, req.params, res);
@@ -275,7 +315,7 @@ export function createWebhooksRouter(
         const { id } = params;
 
         res.setHeader("Cache-Control", "no-store");
-        if (!(await ownsSubscription(req, res, id))) return;
+        if (!(await ownsSubscription(req, res, id, lookups))) return;
 
         const query = parseOr400(webhookDeliveriesQuerySchema, req.query, res);
         if (!query) return;

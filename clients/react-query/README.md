@@ -188,6 +188,17 @@ of the query key; a random name stands in for it, so two secrets never share a
 cache entry. Do not put a webhook secret in a page that other people can open:
 it also signs the deliveries.
 
+The API counts every 401 and 404 of these two routes and refuses the caller
+after 10 in 15 minutes. React Query repeats a failed read three times unless you
+say otherwise, so stop it for these answers:
+
+```tsx
+const own = useWebhooks({
+  secret,
+  retry: (count, error) => count < 3 && ![401, 404].includes(error.status),
+});
+```
+
 ## Coverage
 
 What this client reaches today, against the whole API. `✅` the group in full,

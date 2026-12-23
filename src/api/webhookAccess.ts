@@ -31,18 +31,16 @@ function digest(secret: string): Buffer {
   return createHash("sha256").update(secret.trim(), "utf8").digest();
 }
 
-// Compared against when there is no subscription, so a lookup for an id that
-// does not exist does the same work as one with the wrong secret.
-const ABSENT_DIGEST = digest("absent");
-
 /**
  * Constant-time check of a presented secret against the stored one.
  *
  * Both are hashed first: the digests always have the same length, so the
- * length of the stored secret does not show in the time either.
+ * length of the stored secret does not show in the time either. With no stored
+ * secret a fixed text is hashed instead, so an id that does not exist takes the
+ * same steps as a wrong secret.
  */
 export function secretMatches(presented: string, stored: string | null | undefined): boolean {
   const known = typeof stored === "string";
-  const equal = timingSafeEqual(digest(presented), known ? digest(stored) : ABSENT_DIGEST);
+  const equal = timingSafeEqual(digest(presented), digest(known ? stored : "absent"));
   return equal && known;
 }
