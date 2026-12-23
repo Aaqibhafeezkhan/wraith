@@ -125,8 +125,9 @@ const wraith = createWraithClient({
 const { data } = useAccountSummary(address, { network: "mainnet" });
 ```
 
-The other hooks (offramp, fees, candles, NGN and webhooks) have no such
-parameter and always follow the client's default. An offramp order can only be
+The other hooks (offramp, fees, candles, NGN, webhooks and
+`useTransactionTransfers`) have no such parameter and always follow the
+client's default. An offramp order can only be
 read back on the network it was created on.
 
 With no network configured anywhere, no selector is sent and the
