@@ -7,6 +7,7 @@ import { currentNetwork, enabledNetworks, isNetwork, NETWORKS, type Network } fr
 import { MAX_BUFFERED_BYTES } from "./graphql/subscriptions";
 import { Counter } from "@prometheus-io/client";
 import { registry } from "./metrics";
+import { readIntEnv } from "./utils/env";
 
 /**
  * Count of plain-WS subscribers closed because they stopped reading fast
@@ -45,12 +46,37 @@ const DEFAULT_HEARTBEAT_INTERVAL_MS = 30_000;
  */
 export const MIN_HEARTBEAT_INTERVAL_MS = 1_000;
 
-/** Effective heartbeat interval: env override, floored, defaulting to 30 s. */
+/**
+ * Ceiling for WS_HEARTBEAT_INTERVAL_MS: the largest delay a Node timer holds.
+ * Above it Node uses 1 ms instead, so a very large setting would ping every
+ * client all the time.
+ */
+export const MAX_HEARTBEAT_INTERVAL_MS = 2_147_483_647;
+
+/**
+ * Effective heartbeat interval: env override, floored, defaulting to 30 s.
+ *
+ * The setting must be a whole number of milliseconds. It was read with
+ * `parseInt` before, which stops at the first letter: "30s" became 30, and the
+ * floor then made it 1000, so an operator who wanted 30 seconds got one second
+ * and no warning. `readIntEnv` refuses such text, a decimal and a number above
+ * the ceiling, writes one warning that names the variable, and gives the
+ * default.
+ *
+ * Unset or empty means the default with no warning: an empty line in an env
+ * file is not a mistake worth a warning. `readIntEnv` would warn about it, so
+ * it is checked first.
+ */
 export function heartbeatIntervalMs(): number {
   const raw = process.env.WS_HEARTBEAT_INTERVAL_MS;
-  if (!raw) return DEFAULT_HEARTBEAT_INTERVAL_MS;
-  const n = parseInt(raw, 10);
-  if (!Number.isFinite(n) || n <= 0) return DEFAULT_HEARTBEAT_INTERVAL_MS;
+  if (raw === undefined || raw.trim() === "") return DEFAULT_HEARTBEAT_INTERVAL_MS;
+  const n = readIntEnv("WS_HEARTBEAT_INTERVAL_MS", {
+    defaultValue: DEFAULT_HEARTBEAT_INTERVAL_MS,
+    max: MAX_HEARTBEAT_INTERVAL_MS,
+  });
+  // Zero and negative numbers are whole numbers, so they pass the read. They
+  // mean the default, as before.
+  if (n <= 0) return DEFAULT_HEARTBEAT_INTERVAL_MS;
   return Math.max(n, MIN_HEARTBEAT_INTERVAL_MS);
 }
 
