@@ -5,7 +5,7 @@ import { toDisplayAmount } from "./amount";
 import { getCachedTokenDecimals } from "./tokenCache";
 import { currentNetwork, enabledNetworks, isNetwork, NETWORKS, type Network } from "./network";
 import { MAX_BUFFERED_BYTES } from "./graphql/subscriptions";
-import { Counter } from "prom-client";
+import { Counter } from "@prometheus-io/client";
 import { registry } from "./metrics";
 
 /**
