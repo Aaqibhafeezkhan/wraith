@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -19,7 +20,12 @@ export function useSearch(
   options?: WraithQueryOptions<GetResponse<"/search">>,
 ) {
   return useWraithQuery<GetResponse<"/search">>(
-    queryKeys.search.query(q, query),
+    (clientNetwork) =>
+      queryKeys.search.query(
+        q,
+        query,
+        effectiveNetwork(query?.network, clientNetwork),
+      ),
     (client) => client.GET("/search", { params: { query: { ...query, q } } }),
     options,
   );

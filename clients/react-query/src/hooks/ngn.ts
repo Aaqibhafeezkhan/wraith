@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -7,15 +8,13 @@ import {
 } from "../internal";
 
 /**
- * The naira rails' read routes that are in the published spec.
+ * Two reads of the naira rails: the customer check and the data bundles.
  *
- * Deliberately **not** wrapped here: the order-status routes
- * (`/ngn/onramp/status`, `/ngn/bills/status`, …). They require **both**
- * `customerRef` and `orderId`, which is an access-control property rather than
- * an inconvenience — a wallet address is semi-public, and a single-identifier
- * lookup would turn it into a way to read a stranger's order. There is no
- * convenience overload in this client for exactly that reason, and their types
- * are still missing from `openapi.json` (#291).
+ * The order reads (`GET /ngn/onramp/orders/{orderId}` and
+ * `GET /ngn/bills/{orderId}`) have no hook yet. They need **both** the order id
+ * and the `customerRef` it belongs to. That is access control: a wallet address
+ * is semi-public, and a lookup with one identifier would let anybody read a
+ * stranger's order. A hook for them must take both as required arguments.
  */
 
 /**
@@ -29,7 +28,11 @@ export function useNgnCustomerStatus(
   options?: WraithQueryOptions<GetResponse<"/ngn/customers/status">>,
 ) {
   return useWraithQuery<GetResponse<"/ngn/customers/status">>(
-    queryKeys.ngn.customerStatus(customerRef),
+    (clientNetwork) =>
+      queryKeys.ngn.customerStatus(
+        customerRef,
+        effectiveNetwork(undefined, clientNetwork),
+      ),
     (client) =>
       client.GET("/ngn/customers/status", { params: { query: { customerRef } } }),
     options,
@@ -42,7 +45,8 @@ export function useNgnDataBundles(
   options?: WraithQueryOptions<GetResponse<"/ngn/bills/data-bundles">>,
 ) {
   return useWraithQuery<GetResponse<"/ngn/bills/data-bundles">>(
-    queryKeys.ngn.dataBundles(query),
+    (clientNetwork) =>
+      queryKeys.ngn.dataBundles(query, effectiveNetwork(undefined, clientNetwork)),
     (client) => client.GET("/ngn/bills/data-bundles", { params: { query } }),
     options,
   );

@@ -1,6 +1,10 @@
 import type { CandleBucket, CandlesResponse } from "../candles";
 import { queryKeys } from "../queryKeys";
-import { useWraithQuery, type WraithQueryOptions } from "../internal";
+import {
+  effectiveNetwork,
+  useWraithQuery,
+  type WraithQueryOptions,
+} from "../internal";
 
 /** Query parameters accepted by `GET /candles/{bucket}/{contractId}`. */
 export interface CandlesQuery {
@@ -21,7 +25,13 @@ export function useCandles(
   options?: WraithQueryOptions<CandlesResponse>,
 ) {
   return useWraithQuery<CandlesResponse>(
-    queryKeys.candles.list(bucket, contractId, query),
+    (clientNetwork) =>
+      queryKeys.candles.list(
+        bucket,
+        contractId,
+        query,
+        effectiveNetwork(undefined, clientNetwork),
+      ),
     (client) =>
       client.GET("/candles/{bucket}/{contractId}", {
         params: { path: { bucket, contractId }, query },

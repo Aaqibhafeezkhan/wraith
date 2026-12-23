@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithQuery,
   type GetQuery,
   type GetResponse,
@@ -18,7 +19,8 @@ export function useFees(
   options?: WraithQueryOptions<GetResponse<"/fees">>,
 ) {
   return useWraithQuery<GetResponse<"/fees">>(
-    queryKeys.fees.quote(query),
+    (clientNetwork) =>
+      queryKeys.fees.quote(query, effectiveNetwork(undefined, clientNetwork)),
     (client) => client.GET("/fees", { params: { query } }),
     options,
   );

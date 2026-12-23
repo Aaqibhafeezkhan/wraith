@@ -1,5 +1,6 @@
 import { queryKeys } from "../queryKeys";
 import {
+  effectiveNetwork,
   useWraithMutation,
   useWraithQuery,
   type GetQuery,
@@ -22,8 +23,8 @@ import {
  *  - Reading an order back needs the bearer token the create call returned.
  *    `useOfframpOrder` takes it explicitly and sends it as
  *    `Authorization: Bearer …`; the API answers 401 without it. The token is
- *    kept out of the React Query key so it never lands in devtools or a
- *    persisted cache.
+ *    kept out of the React Query key, because keys are shown in devtools and
+ *    written to a persisted cache.
  */
 
 /** Is cash-out switched on in this deployment? (`GET /offramp/availability`) */
@@ -31,7 +32,8 @@ export function useOfframpAvailability(
   options?: WraithQueryOptions<GetResponse<"/offramp/availability">>,
 ) {
   return useWraithQuery<GetResponse<"/offramp/availability">>(
-    queryKeys.offramp.availability(),
+    (clientNetwork) =>
+      queryKeys.offramp.availability(effectiveNetwork(undefined, clientNetwork)),
     (client) => client.GET("/offramp/availability"),
     options,
   );
@@ -43,7 +45,8 @@ export function useOfframpRate(
   options?: WraithQueryOptions<GetResponse<"/offramp/rate">>,
 ) {
   return useWraithQuery<GetResponse<"/offramp/rate">>(
-    queryKeys.offramp.rate(query),
+    (clientNetwork) =>
+      queryKeys.offramp.rate(query, effectiveNetwork(undefined, clientNetwork)),
     (client) => client.GET("/offramp/rate", { params: { query } }),
     options,
   );
@@ -55,7 +58,11 @@ export function useOfframpTrustline(
   options?: WraithQueryOptions<GetResponse<"/offramp/trustline">>,
 ) {
   return useWraithQuery<GetResponse<"/offramp/trustline">>(
-    queryKeys.offramp.trustline(address),
+    (clientNetwork) =>
+      queryKeys.offramp.trustline(
+        address,
+        effectiveNetwork(undefined, clientNetwork),
+      ),
     (client) =>
       client.GET("/offramp/trustline", { params: { query: { address } } }),
     options,
@@ -78,9 +85,10 @@ export function useVerifyBank(
 /**
  * Create a cash-out order (`POST /offramp/orders`).
  *
- * The response carries `accessToken` — the only time it is ever returned. Keep
- * it and pass it to {@link useOfframpOrder}; the API does not store a copy that
- * can be handed out again.
+ * The response carries `accessToken`. Keep it and pass it to
+ * {@link useOfframpOrder}: the API stores only its hash, so no other call can
+ * return it. Sending the same order again with the same `idempotencyKey` answers
+ * with the same order and a new token, and the earlier token stops working.
  */
 export function useCreateOfframpOrder(
   options?: WraithMutationOptions<
@@ -106,7 +114,11 @@ export function useOfframpOrder(
   options?: WraithQueryOptions<GetResponse<"/offramp/orders/{orderId}">>,
 ) {
   return useWraithQuery<GetResponse<"/offramp/orders/{orderId}">>(
-    queryKeys.offramp.order(orderId),
+    (clientNetwork) =>
+      queryKeys.offramp.order(
+        orderId,
+        effectiveNetwork(undefined, clientNetwork),
+      ),
     (client) =>
       client.GET("/offramp/orders/{orderId}", {
         params: { path: { orderId } },

@@ -4,6 +4,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   createWraithClient,
+  queryKeys,
   WraithClientProvider,
   WraithError,
   useCandles,
@@ -17,6 +18,7 @@ import {
   useOfframpTrustline,
   useSearch,
   useVerifyBank,
+  type WraithNetwork,
 } from "../src";
 
 const BASE = "https://wraith.test";
@@ -67,11 +69,14 @@ function stubFetch(body: unknown, status = 200): { fetch: typeof fetch; captured
   return { fetch: fetchImpl, captured };
 }
 
-function makeWrapper(fetchImpl: typeof fetch) {
-  const queryClient = new QueryClient({
+function makeWrapper(
+  fetchImpl: typeof fetch,
+  network?: WraithNetwork,
+  queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false }, mutations: { retry: false } },
-  });
-  const client = createWraithClient({ baseUrl: BASE, fetch: fetchImpl });
+  }),
+) {
+  const client = createWraithClient({ baseUrl: BASE, fetch: fetchImpl, network });
   return function Wrapper({ children }: { children: ReactNode }) {
     return (
       <QueryClientProvider client={queryClient}>
@@ -297,5 +302,126 @@ describe("NGN read hooks", () => {
     const url = new URL(captured[0].url);
     expect(url.pathname).toBe("/ngn/bills/data-bundles");
     expect(url.searchParams.get("provider")).toBe("MTN");
+  });
+});
+
+// The same promise as the older hooks (#413): two clients on two networks can
+// share one QueryClient and never read each other's entries.
+describe("cache keys of the new hooks", () => {
+  const cases: [
+    name: string,
+    useHook: () => { isSuccess: boolean },
+    key: (network: WraithNetwork) => readonly unknown[],
+    all: readonly unknown[],
+  ][] = [
+    [
+      "useOfframpAvailability",
+      () => useOfframpAvailability(),
+      (network) => queryKeys.offramp.availability(network),
+      queryKeys.offramp.all,
+    ],
+    [
+      "useOfframpRate",
+      () => useOfframpRate({ coin: "usdc" }),
+      (network) => queryKeys.offramp.rate({ coin: "usdc" }, network),
+      queryKeys.offramp.all,
+    ],
+    [
+      "useOfframpTrustline",
+      () => useOfframpTrustline("GPAYER"),
+      (network) => queryKeys.offramp.trustline("GPAYER", network),
+      queryKeys.offramp.all,
+    ],
+    [
+      "useOfframpOrder",
+      () => useOfframpOrder("ofr_abc", "oft_example"),
+      (network) => queryKeys.offramp.order("ofr_abc", network),
+      queryKeys.offramp.all,
+    ],
+    [
+      "useFees",
+      () => useFees({ amount: "100" }),
+      (network) => queryKeys.fees.quote({ amount: "100" }, network),
+      queryKeys.fees.all,
+    ],
+    [
+      "useSearch",
+      () => useSearch("abc"),
+      (network) => queryKeys.search.query("abc", undefined, network),
+      queryKeys.search.all,
+    ],
+    [
+      "useCandles",
+      () => useCandles("1h", "CTOKEN", { limit: 10 }),
+      (network) => queryKeys.candles.list("1h", "CTOKEN", { limit: 10 }, network),
+      queryKeys.candles.all,
+    ],
+    [
+      "useNgnCustomerStatus",
+      () => useNgnCustomerStatus("cust_1"),
+      (network) => queryKeys.ngn.customerStatus("cust_1", network),
+      queryKeys.ngn.all,
+    ],
+    [
+      "useNgnDataBundles",
+      () => useNgnDataBundles({ provider: "MTN" }),
+      (network) => queryKeys.ngn.dataBundles({ provider: "MTN" }, network),
+      queryKeys.ngn.all,
+    ],
+  ];
+
+  it.each(cases)("%s keeps two networks apart", async (_name, useHook, key, all) => {
+    const { fetch, captured } = stubFetch({});
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+
+    for (const network of ["testnet", "mainnet"] as const) {
+      const { result } = renderHook(useHook, {
+        wrapper: makeWrapper(fetch, network, queryClient),
+      });
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    }
+
+    // A shared entry would have answered the second hook without a request.
+    expect(captured.map((request) => request.headers.get("x-network"))).toEqual([
+      "testnet",
+      "mainnet",
+    ]);
+    const keys = queryClient
+      .getQueryCache()
+      .getAll()
+      .map((query) => query.queryKey);
+    expect(keys).toEqual([key("testnet"), key("mainnet")]);
+    expect(key("testnet")).toContain("testnet");
+    expect(key("mainnet")).toContain("mainnet");
+    // The `.all` prefix still matches the entry on either network.
+    expect(key("mainnet").slice(0, all.length)).toEqual([...all]);
+  });
+
+  it("lets the network of a search win over the client's", async () => {
+    const { fetch } = stubFetch({ query: "abc", count: 0, results: [] });
+    const queryClient = new QueryClient();
+    const query = { network: "mainnet" } as const;
+    const { result } = renderHook(() => useSearch("abc", query), {
+      wrapper: makeWrapper(fetch, "testnet", queryClient),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryClient.getQueryCache().getAll()[0]?.queryKey).toEqual(
+      queryKeys.search.query("abc", query, "mainnet"),
+    );
+  });
+
+  it("keeps the order's access token out of the cache key", async () => {
+    const { fetch } = stubFetch({ id: "ofr_abc", status: "pending" });
+    const queryClient = new QueryClient();
+    const { result } = renderHook(() => useOfframpOrder("ofr_abc", "oft_example"), {
+      wrapper: makeWrapper(fetch, "testnet", queryClient),
+    });
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    const keys = queryClient.getQueryCache().getAll().map((entry) => entry.queryKey);
+    expect(JSON.stringify(keys)).not.toContain("oft_example");
   });
 });

@@ -25,11 +25,11 @@ reason this file exists:
 | Token directory | `/tokens` | ✅ | — | — | open — missing from react-query and Python |
 | Host-fn logs | `/host-fn/{contractId}` | ✅ | ✅ | — | open — missing from Python |
 | Webhooks | `GET`/`POST /webhooks`, `DELETE /webhooks/{id}`, `/webhooks/{id}/deliveries` | ◐ | ◐ | ✅ | open — Go and react-query are read-only; Python can subscribe, list deliveries and delete |
-| Search | `/search` | ✅ | — | — | open — missing from react-query and Python; Go's part of #308 is done |
-| Candles | `/candles/{bucket}/{contractId}` | — | — | — | open — #308 |
-| Fees | `/fees`, `/fees/report` | — | — | — | open — #308 |
-| Offramp | `/offramp/availability`, `/rate`, `/trustline`, `/verify-bank`, `POST /orders`, `GET /orders/{orderId}` | — | — | — | open — #308 |
-| NGN rails | `/ngn/customers/status`, `/ngn/bills/data-bundles`, plus seven routes missing from the spec (#291) | — | — | — | open — #308; the undocumented seven cannot be generated against |
+| Search | `/search` | ✅ | ✅ | — | open — missing from Python |
+| Candles | `/candles/{bucket}/{contractId}` | — | ✅ | — | open — missing from Go and Python |
+| Fees | `/fees`, `/fees/report` | — | ◐ | — | open — `/fees` missing from Go and Python; deliberate — `/fees/report` is token-gated and for operators |
+| Offramp | `/offramp/availability`, `/rate`, `/trustline`, `/verify-bank`, `POST /orders`, `GET /orders/{orderId}` | — | ✅ | — | open — missing from Go and Python |
+| NGN rails | `/ngn/availability`, `/customers/status`, `POST /customers`, `POST /customers/kyc`, `/onramp/rate`, `POST /onramp/orders`, `/onramp/orders/{orderId}`, `/bills/data-bundles`, `POST /bills`, `/bills/{orderId}` | — | ◐ | — | open — react-query has `customers/status` and `bills/data-bundles` only; all of it missing from Go and Python |
 | Exports | `/transfers.csv`, `/transfers.parquet`, `/transfers/address/{address}/export.csv` | — | — | — | deliberate — a byte stream is a different return shape from every typed page here, and a caller with a client wants the JSON page |
 | Ops | `/ops/failures` | — | — | — | deliberate — gated by `OPS_TOKEN`, and a list of failed payouts is not something to hand a wallet SDK |
 | Liveness, readiness, metrics | `/healthz`, `/readyz`, `/metrics` | — | — | — | deliberate — an orchestrator probe and a Prometheus scrape, not an application API |
@@ -50,9 +50,9 @@ repeated down the table:
   effective network in every cache key, so one `QueryClient` pointed at two
   chains keeps their entries apart (#413).
 - **Writes.** Python can create and delete webhook subscriptions; Go and
-  react-query can only list subscriptions and deliveries. No client can place
-  an offramp order, which is why that row's `POST /orders` gap (#308) is about
-  the money rails rather than webhook support.
+  react-query can only list subscriptions and deliveries. Only react-query can
+  place an offramp order and read it back with its token (#308); Go and Python
+  cannot. No client can place an NGN onramp or bill order.
 
 ## Keeping this honest
 
