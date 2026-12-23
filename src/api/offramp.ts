@@ -24,6 +24,7 @@ import { rejectContractAddress } from "./address";
 import { amountSchema } from "./amount";
 import { sendError, sendLinqError } from "./errors";
 import { type OnrampCoin } from "../linq/onramp";
+import { MAX_REQUESTS_RANGE, WINDOW_MS_RANGE, readLimitEnv } from "../utils/env";
 
 // Re-exported so existing imports of the scrubber from this module keep
 // working; its home is now `./errors.ts`, where the shared error writer lives.
@@ -219,8 +220,8 @@ async function replayOrder(
  */
 export function createOrderLookupLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.OFFRAMP_LOOKUP_WINDOW_MS ?? "900000", 10),
-    limit: parseInt(process.env.OFFRAMP_LOOKUP_MAX_FAILURES ?? "10", 10),
+    windowMs: readLimitEnv("OFFRAMP_LOOKUP_WINDOW_MS", { defaultValue: 900_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("OFFRAMP_LOOKUP_MAX_FAILURES", { defaultValue: 10, ...MAX_REQUESTS_RANGE }),
     skipSuccessfulRequests: true,
     standardHeaders: true,
     legacyHeaders: false,

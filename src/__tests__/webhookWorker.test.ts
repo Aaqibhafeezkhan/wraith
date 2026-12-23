@@ -407,10 +407,12 @@ describe("Outbound webhook delivery worker", () => {
 
       // Verify the failed delivery is discoverable via the deliveries API
       const app = createApp();
-      prisma.webhookSubscription.findUnique.mockResolvedValueOnce({ id: 7 });
+      prisma.webhookSubscription.findUnique.mockResolvedValueOnce({ secret: SECRET });
       prisma.$transaction.mockResolvedValueOnce([1, [persistedRecord]]);
 
-      const res = await supertest(app).get("/webhooks/7/deliveries?status=failed");
+      const res = await supertest(app)
+        .get("/webhooks/7/deliveries?status=failed")
+        .set("Authorization", `Bearer ${SECRET}`);
       expect(res.status).toBe(200);
       expect(res.body.total).toBe(1);
       expect(res.body.deliveries).toHaveLength(1);

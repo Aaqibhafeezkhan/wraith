@@ -48,6 +48,9 @@ consumes it. Defaults: 10 failures per 15 minutes per IP.
 | `OFFRAMP_LOOKUP_MAX_FAILURES`  | `10`     | Failed lookups allowed per window. |
 | `OFFRAMP_LOOKUP_WINDOW_MS`     | `900000` | Window length. |
 
+An empty or wrong value gives the default, with a warning in the log that names
+the setting. The number of lookups is 0 to 10,000, the window 1 second to 1 day.
+
 ## Retrying a creation
 
 Replaying `POST /offramp/orders` with the same `idempotencyKey` and an identical

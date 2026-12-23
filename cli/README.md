@@ -71,13 +71,18 @@ wraith --url http://localhost:3000 --network mainnet watch \
 
 ### `webhooks`
 
-List, create, or delete webhook subscriptions:
+List, create, or delete webhook subscriptions. You choose the secret when you create one. It signs the deliveries, and listing or deleting the subscription needs it again, so keep it:
 
 ```bash
-wraith --url http://localhost:3000 webhooks list
+export WRAITH_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 wraith --url http://localhost:3000 webhooks create https://your-app.example.com/webhook --events transfer,mint
+wraith --url http://localhost:3000 webhooks list
 wraith --url http://localhost:3000 webhooks delete 1
 ```
+
+`--secret <secret>` on each of the three commands does the same and wins over the environment variable. Prefer the variable: other programs on the computer can see the flags of a command.
+
+`list` shows the subscriptions created with that secret.
 
 ## Testing
 

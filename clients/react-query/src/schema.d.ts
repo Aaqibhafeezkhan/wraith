@@ -3520,7 +3520,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List webhook subscriptions */
+        /**
+         * List webhook subscriptions
+         * @description Lists the subscriptions created with the secret in `Authorization: Bearer <secret>`. The operator token of the deployment lists all of them. The answer never contains a secret.
+         */
         get: {
             parameters: {
                 query?: never;
@@ -3572,8 +3575,42 @@ export interface paths {
                         };
                     };
                 };
+                /** @description No webhook secret was sent, or no subscription was created with it (code: unauthorized) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Human-readable message, for display. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.
+                             * @example invalid_request
+                             */
+                            code: string;
+                        };
+                    };
+                };
                 /** @description Not Found */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Human-readable message, for display. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.
+                             * @example invalid_request
+                             */
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Too many failed webhook requests from this IP (code: veil_rate_limited) */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3609,7 +3646,10 @@ export interface paths {
             };
         };
         put?: never;
-        /** Create a webhook subscription */
+        /**
+         * Create a webhook subscription
+         * @description Open to everybody. Keep the `secret`: it signs the deliveries, and the other webhook routes ask for it as `Authorization: Bearer <secret>`. Choose a long random one, such as the output of `openssl rand -hex 32`. White space at its start and end is ignored, so one of white space only does not work on those routes.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -3734,7 +3774,10 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        /** Delete a webhook subscription */
+        /**
+         * Delete a webhook subscription
+         * @description Deletes the subscription and its delivery history. Needs the secret it was created with, as `Authorization: Bearer <secret>`.
+         */
         delete: {
             parameters: {
                 query?: never;
@@ -3775,8 +3818,42 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not Found */
+                /** @description No webhook secret was sent (code: unauthorized) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Human-readable message, for display. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.
+                             * @example invalid_request
+                             */
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Unknown id, or a secret that is not the one of this subscription (code: not_found) */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Human-readable message, for display. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.
+                             * @example invalid_request
+                             */
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Too many failed webhook requests from this IP (code: veil_rate_limited) */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };
@@ -3823,7 +3900,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Webhook delivery log */
+        /**
+         * Webhook delivery log
+         * @description Needs the secret the subscription was created with, as `Authorization: Bearer <secret>`.
+         */
         get: {
             parameters: {
                 query?: {
@@ -3885,8 +3965,42 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Not Found */
+                /** @description No webhook secret was sent (code: unauthorized) */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Human-readable message, for display. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.
+                             * @example invalid_request
+                             */
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Unknown id, or a secret that is not the one of this subscription (code: not_found) */
                 404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Human-readable message, for display. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.
+                             * @example invalid_request
+                             */
+                            code: string;
+                        };
+                    };
+                };
+                /** @description Too many failed webhook requests from this IP (code: veil_rate_limited) */
+                429: {
                     headers: {
                         [name: string]: unknown;
                     };

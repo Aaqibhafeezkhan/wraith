@@ -29,8 +29,9 @@ import { startOhlcRefreshWorker } from "./workers/ohlc-refresh";
 import { getOhlcRefreshIntervalMs } from "./ohlcConfig";
 import { validateEnv } from "./validateEnv";
 import { logger } from "./logger";
+import { readLimitEnv } from "./utils/env";
 
-const PORT = parseInt(process.env.PORT ?? "3000", 10);
+const PORT = readLimitEnv("PORT", { defaultValue: 3000, min: 0, max: 65_535 });
 // How long startup waits for an unreachable database before giving up: eight
 // tries, fifteen seconds apart, about two minutes on top of each attempt's own
 // connection timeout. Short enough that a deploy still fails visibly.

@@ -241,4 +241,66 @@ describe('CLI commands and argument handling', () => {
     assert.equal(parsedWatch.contractId, CONTRACT_A);
     assert.equal(parsedWatch.txHash, TX_HASH);
   });
+
+  it('sends the webhook secret in the body on create and as a header on list and delete', async () => {
+    const calls = [];
+    const fetchImpl = async (url, init) => {
+      calls.push({ url, init });
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 1,
+          subscriptions: [
+            { id: 1, url: 'https://example.com/hook', createdAt: '2025-01-01T00:00:00.000Z' },
+          ],
+        }),
+      };
+    };
+    const env = { WRAITH_URL: 'http://localhost:3000', WRAITH_WEBHOOK_SECRET: 'from the environment' };
+
+    const created = await runCli(
+      ['webhooks', 'create', 'https://example.com/hook', '--secret', 'from-flag'],
+      { env, fetchImpl }
+    );
+    const listed = await runCli(['webhooks', 'list'], { env, fetchImpl });
+    await runCli(['webhooks', 'delete', '1', '--secret', 'cl\u00e9 \u5bc6'], { env, fetchImpl });
+
+    assert.equal(calls.length, 3);
+    assert.equal(JSON.parse(calls[0].init.body).secret, 'from-flag');
+    assert.equal(calls[1].init.headers.Authorization, 'Bearer from the environment');
+    // One character per byte of the UTF-8 text, which is what a header can hold.
+    assert.equal(
+      Buffer.from(calls[2].init.headers.Authorization, 'latin1').toString('utf8'),
+      'Bearer cl\u00e9 \u5bc6'
+    );
+    for (const { url } of calls) assert.doesNotMatch(url, /secret|from|Bearer/i);
+
+    assert.match(listed.out.join('\n'), /https:\/\/example\.com\/hook/);
+    assert.doesNotMatch([...created.out, ...listed.out].join('\n'), /from-flag|from the environment/);
+  });
+
+  it('sends no Authorization header when no webhook secret is given', async () => {
+    const seen = [];
+    const result = await runCli(['webhooks', 'list'], {
+      env: { WRAITH_URL: 'http://localhost:3000' },
+      fetchImpl: async (_url, init) => {
+        seen.push(init.headers);
+        return {
+          ok: false,
+          status: 401,
+          statusText: 'Unauthorized',
+          headers: new Headers(),
+          json: async () => ({
+            error: 'The secret of the webhook subscription is required',
+            code: 'unauthorized',
+          }),
+        };
+      },
+    });
+
+    assert.deepEqual(seen, [{}]);
+    assert.equal(result.exitCode, 1);
+    assert.match(result.err.join('\n'), /secret of the webhook subscription is required/);
+  });
 });

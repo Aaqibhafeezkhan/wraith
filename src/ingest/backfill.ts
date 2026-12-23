@@ -13,6 +13,7 @@ import { resolveWatchedContractIds } from "../indexer";
 import { resolveLpPoolIds, loadKnownLpPools } from "../indexer/lp-shares";
 import { initTokenCache } from "../tokenCache";
 import { processEventBatch, batchTotal, type BatchContext } from "../indexer/batch";
+import { readLimitEnv } from "../utils/env";
 
 const DEFAULT_CHUNK_SIZE = 64;
 const DEFAULT_CONCURRENCY = 4;
@@ -44,7 +45,13 @@ function assertValidConcurrency(concurrency: number): void {
   }
 }
 
-const BATCH_SIZE = parseInt(process.env.EVENTS_BATCH_SIZE ?? "10000", 10);
+const BATCH_SIZE = readLimitEnv("EVENTS_BATCH_SIZE", {
+  defaultValue: 10_000,
+  min: 1,
+  max: 10_000,
+  // `../indexer`, imported above, reads the same setting and writes the warning.
+  warn: () => {},
+});
 
 export interface BackfillOptions {
   fromLedger: number;

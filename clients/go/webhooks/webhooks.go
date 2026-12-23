@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/Miracle656/wraith/clients/go/wraith"
 )
@@ -16,6 +17,18 @@ type Client struct {
 
 // New returns a webhooks client backed by a shared *wraith.Client.
 func New(c *wraith.Client) *Client { return &Client{c: c} }
+
+// WithSecret returns a copy of the client that proves a subscription is yours:
+// it sends the secret the subscription was created with as a bearer token. The
+// API asks for it on every webhook call except creating one. White space around
+// the secret is left out.
+func (w *Client) WithSecret(secret string) *Client {
+	secret = strings.TrimSpace(secret)
+	if secret == "" {
+		return w
+	}
+	return &Client{c: w.c.With(wraith.WithHeader("Authorization", "Bearer "+secret))}
+}
 
 // WebhookFilter mirrors the filter object in webhookFilterSchema.
 // All fields are optional; a nil pointer means the field was absent.
@@ -81,7 +94,9 @@ func (p *DeliveriesParams) query() url.Values {
 	return q
 }
 
-// List returns all webhook subscriptions (GET /webhooks).
+// List returns the webhook subscriptions created with the secret given to
+// WithSecret (GET /webhooks). An operator can give the operator token of the
+// deployment instead, to list all of them.
 func (w *Client) List(ctx context.Context) (*SubscriptionList, error) {
 	var list SubscriptionList
 	if err := w.c.Get(ctx, "/webhooks", nil, &list); err != nil {
@@ -91,6 +106,7 @@ func (w *Client) List(ctx context.Context) (*SubscriptionList, error) {
 }
 
 // Deliveries returns a webhook's delivery log (GET /webhooks/{id}/deliveries).
+// It needs the secret of that subscription; see WithSecret.
 func (w *Client) Deliveries(ctx context.Context, id int64, params *DeliveriesParams) (*DeliveryList, error) {
 	var list DeliveryList
 	path := "/webhooks/" + strconv.FormatInt(id, 10) + "/deliveries"

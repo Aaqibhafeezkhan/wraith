@@ -191,3 +191,30 @@ func TestBaseURLTrailingSlashTrimmed(t *testing.T) {
 		t.Fatalf("Get: %v", err)
 	}
 }
+
+func TestWithCopiesTheClient(t *testing.T) {
+	var got []http.Header
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Clone())
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	defer srv.Close()
+
+	base := wraith.New(srv.URL, wraith.WithHeader("x-example", "base"), wraith.WithHeader("X-Kept", "yes"))
+	changed := base.With(wraith.WithHeader("X-Example", "changed"))
+	for _, c := range []*wraith.Client{base, changed} {
+		if err := c.Get(context.Background(), "/x", nil, nil); err != nil {
+			t.Fatalf("Get: %v", err)
+		}
+	}
+
+	if v := got[0].Get("X-Example"); v != "base" {
+		t.Errorf("original client sent %q, want base", v)
+	}
+	if v := got[1].Get("X-Example"); v != "changed" {
+		t.Errorf("copy sent %q, want changed", v)
+	}
+	if v := got[1].Get("X-Kept"); v != "yes" {
+		t.Errorf("copy lost a header: %q", v)
+	}
+}

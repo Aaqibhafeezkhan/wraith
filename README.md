@@ -1291,18 +1291,41 @@ curl "http://localhost:3000/host-fn/<C-address>?functionName=swap&limit=20"
 
 ### Webhook subscriptions
 
-`POST /webhooks` creates a subscription. `secret` is used to sign deliveries
-with HMAC-SHA256; the response explains the `X-Wraith-Signature` format, and
-`GET` never returns the secret. `GET /webhooks` lists every subscription.
-`DELETE /webhooks/:id` removes one and cascades its delivery history.
-`GET /webhooks/:id/deliveries` reads the delivery log.
+`POST /webhooks` creates a subscription, and anybody may call it. `secret` is
+used to sign deliveries with HMAC-SHA256; the response explains the
+`X-Wraith-Signature` format, and no route ever returns the secret.
+
+The other routes need the secret the subscription was created with, as
+`Authorization: Bearer <secret>`:
+
+- `GET /webhooks` lists the subscriptions created with that secret. With the
+  operator token (`OPS_TOKEN`) it lists all of them.
+- `DELETE /webhooks/:id` removes one and cascades its delivery history.
+- `GET /webhooks/:id/deliveries` reads the delivery log.
+
+| Status | Code | Meaning |
+| ------ | ---- | ------- |
+| `401`  | `unauthorized` | No secret was sent. On `GET /webhooks` also: no subscription was created with it, for example because you deleted your last one. |
+| `404`  | `not_found` | Unknown id, or the secret is not the one of this subscription. The two answers are the same. |
+| `429`  | `veil_rate_limited` | Too many `401` and `404` answers from this IP: 10 per 15 minutes by default. After that all three routes refuse it, the right secret included, until the window ends. |
+
+Requests with the right secret do not count, however many you send at once. Do
+not repeat a request after a `401` or a `404`: the answer stays the same, and
+each one counts.
+
+Choose a long random secret, for example with `openssl rand -hex 32`, use a
+different one for each application, and keep it: a lost secret cannot be read
+back. It has to fit in a request header, so stay well under 8 KB and use no line
+breaks. White space at its start and end is ignored, so a secret of white space
+only signs deliveries but opens none of the other routes. Text outside ASCII is
+sent as UTF-8.
 
 **`POST /webhooks` body**
 
 | Field    | Type   | Description |
 | -------- | ------ | ----------- |
 | `url`    | string | Receiver URL; must start with `http://` or `https://` |
-| `secret` | string | Shared secret for the HMAC-SHA256 signature |
+| `secret` | string | Shared secret for the HMAC-SHA256 signature, and the proof the other routes ask for. At least one character |
 | `filter` | object | Optional: `contract`, `from`, `to`, `min_amount` |
 | `active` | bool   | Optional; defaults to `true` |
 
@@ -1320,10 +1343,12 @@ curl -X POST http://localhost:3000/webhooks \
   -H "Content-Type: application/json" \
   -d '{"url":"https://example.com/hook","secret":"<webhook-secret>","filter":{"contract":"<C-address>"}}'
 
-# list, delete, and read the delivery log
-curl http://localhost:3000/webhooks
-curl -X DELETE http://localhost:3000/webhooks/<webhook-id>
-curl "http://localhost:3000/webhooks/<webhook-id>/deliveries?status=failed&limit=20"
+# list your own, read the delivery log, and delete
+curl -H "Authorization: Bearer <webhook-secret>" http://localhost:3000/webhooks
+curl -H "Authorization: Bearer <webhook-secret>" \
+  "http://localhost:3000/webhooks/<webhook-id>/deliveries?status=failed&limit=20"
+curl -X DELETE -H "Authorization: Bearer <webhook-secret>" \
+  http://localhost:3000/webhooks/<webhook-id>
 ```
 
 ```json
@@ -1535,6 +1560,10 @@ run docs:openapi` (and the deployment's network settings).
 | `NETWORKS`                 | *(`STELLAR_NETWORK`)* | Comma-separated networks to index in one process, e.g. `testnet,mainnet`. Also the set the API's `?network=` selector accepts. |
 | `PORT`                     | `3000`        | REST API port                                                                                 |
 | `CORS_ALLOWED_ORIGINS`    | *(empty)*     | Comma-separated origins allowed to call the restricted surfaces (offramp orders, naira rails, webhook subscriptions, `/metrics`, and any unclassified write). Empty = no browser origin may call them; requests with no `Origin` header are always served. See [CORS](#cors). |
+| `RATE_LIMIT_MAX`           | `60`          | Requests one IP may make in a window, `0` to `1000000`; `0` refuses every request. An empty or wrong value gives the default, with a warning that names the setting. The other rate limits in `.env.example` behave the same way. |
+| `RATE_LIMIT_WINDOW_MS`     | `60000`       | Length of that window, `1000` to `86400000` ms.                                               |
+| `WEBHOOK_LOOKUP_MAX_FAILURES` | `10`       | Webhook requests without the right secret one IP may make in a window. See [Webhook subscriptions](#webhook-subscriptions). |
+| `WEBHOOK_LOOKUP_WINDOW_MS` | `900000`      | Length of that window, `1000` to `86400000` ms.                                               |
 | `EXPORT_MAX_ROWS`          | `50000`       | Default row cap for `/transfers.csv` and `/transfers.parquet`. Clamped to 500 000; a caller may ask for less with `?maxRows=`. |
 
 ### RPC URL Resolution
@@ -1832,14 +1861,17 @@ wraith watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
 ```
 
 #### 4. Webhook Management
-Manage real-time webhook subscriptions:
+Manage real-time webhook subscriptions. The secret signs the deliveries, and
+listing or deleting a subscription needs it again (`--secret <secret>` works too):
 
 ```bash
-# List registered webhooks
-wraith webhooks list
+export WRAITH_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 
 # Register a new webhook url subscribing to specific events
 wraith webhooks create https://your-app.com/webhook --events transfer,mint
+
+# List the webhooks created with your secret
+wraith webhooks list
 
 # Delete a webhook registration
 wraith webhooks delete <webhook-id>

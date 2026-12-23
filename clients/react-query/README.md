@@ -172,6 +172,33 @@ the same order and a new token, and the old token stops working. The token is
 not part of the query key, because keys are shown in devtools and written to a
 persisted cache.
 
+## Webhooks, and their secret
+
+`useWebhooks` and `useWebhookDeliveries` need the secret the subscription was
+created with. Give it in the options, next to the React Query ones:
+
+```tsx
+const own = useWebhooks({ secret });
+const failed = useWebhookDeliveries(id, { status: "failed" }, { secret });
+```
+
+The hooks send it as `Authorization: Bearer …`. The API answers 401 without it,
+and 404 when it is not the secret of that subscription. The secret is not part
+of the query key; a random name stands in for it, so two secrets never share a
+cache entry. Do not put a webhook secret in a page that other people can open:
+it also signs the deliveries.
+
+The API counts every 401 and 404 of these two routes and refuses the caller
+after 10 in 15 minutes. React Query repeats a failed read three times unless you
+say otherwise, so stop it for these answers:
+
+```tsx
+const own = useWebhooks({
+  secret,
+  retry: (count, error) => count < 3 && ![401, 404].includes(error.status),
+});
+```
+
 ## Coverage
 
 What this client reaches today, against the whole API. `✅` the group in full,

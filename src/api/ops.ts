@@ -55,6 +55,16 @@ function bearerToken(req: Request): string | null {
   return match ? match[1] : null;
 }
 
+/**
+ * Does this request carry the operator token? False when none is configured.
+ *
+ * Exported for `GET /webhooks`, where the operator sees every subscription.
+ */
+export function isOperator(req: Request): boolean {
+  const token = bearerToken(req);
+  return isConfigured() && !!token && tokenMatches(token, process.env.OPS_TOKEN!.trim());
+}
+
 /** Default and cap for `GET /failures`. A page, not an export. */
 const DEFAULT_LIMIT = 50;
 const MAX_LIMIT = 200;
@@ -83,8 +93,7 @@ export function createOpsRouter(): Router {
       sendError(res, 503, "not_configured", "Ops endpoints are not configured on this deployment");
       return;
     }
-    const token = bearerToken(req);
-    if (!token || !tokenMatches(token, process.env.OPS_TOKEN!.trim())) {
+    if (!isOperator(req)) {
       res.setHeader("WWW-Authenticate", "Bearer");
       sendError(res, 401, "unauthorized", "An operator token is required");
       return;
