@@ -724,6 +724,17 @@ un-enabled selector is closed with code `1008` and the reason, rather than left
 open delivering nothing. GraphQL subscriptions work the same way on
 `/graphql/subscriptions`, with an optional per-subscription `network:` argument.
 
+A plain-WebSocket subscriber that stops reading is not buffered forever: once
+its send buffer passes the server's limit it is closed with code `1013` (try
+again later) and counted in
+`wraith_ws_slow_subscribers_total{reason="buffer_exceeded"}`. Nothing is
+silently dropped on a socket that stays open, so on a `1013` close — or any
+unexpected disconnect — reconnect and re-read history over REST to fill the
+gap before trusting the live stream again. The server also pings every
+subscriber every `WS_HEARTBEAT_INTERVAL_MS` (default `30000`, minimum `1000`;
+smaller values are clamped up to the minimum) and terminates a socket that
+misses a pong, which is how half-open connections are reaped.
+
 ***
 
 ### `GET /status`
@@ -838,6 +849,7 @@ chain_tip_ledger{network="mainnet"} 5842150
 | `provider_request_duration_seconds` | histogram | `provider`, `operation`, `outcome` | Time inside a payment-provider call (Linq), separately from the request. Same unit and buckets as the HTTP histogram: `http_request_duration_seconds - provider_request_duration_seconds` is wraith's own time. `operation` is a fixed list (`offramp_order`, `bill_pay`, …), never a URL. |
 | `xlm_price_fetches_total` | counter | `outcome` | XLM price fetches from Horizon. Every XLM quote and order depends on this call, and it does not go through the provider client, so the provider metrics never saw it fail. `outcome` is one of `success`, `http_error`, `timeout`, `unreachable`, `bad_book` (empty/crossed/non-numeric book, or a non-JSON answer), `out_of_band` (a mid outside the sanity band) — never a URL, never a price. Counted once per fetch, not per caller: concurrent callers share one in-flight fetch and a cached price is not a fetch. Each failure also writes one structured `xlm_price.fetch_failed` log line naming the outcome. |
 | `xlm_price_fetch_duration_seconds` | histogram | `outcome` | Time spent fetching the XLM price, failures included. Same buckets as the HTTP/provider histograms, so a Horizon that is getting slow is visible before it starts hitting the 8 s fetch timeout. |
+| `wraith_ws_slow_subscribers_total` | counter | `reason` | Plain-WebSocket subscribers closed with code `1013` for not reading fast enough. `reason` is a fixed vocabulary (currently `buffer_exceeded`), never a subscriber address. Any increase means some client missed live transfers and must reconnect and re-read history. |
 
 Standard `process_*` and `nodejs_*` metrics are exported alongside these.
 

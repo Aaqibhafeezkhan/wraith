@@ -53,6 +53,10 @@ func main() {
 	for _, t := range page.Transfers {
 		fmt.Println(t.ContractID, t.Amount, t.EventType)
 	}
+	// Check whether another page exists before fetching more.
+	if page.HasMore && page.NextCursor != nil {
+		fmt.Println("next cursor:", *page.NextCursor)
+	}
 
 	// Most-active assets.
 	ac := assets.New(c)
@@ -134,6 +138,73 @@ Non-2xx responses return `*wraith.APIError` with the following fields:
 - `Code` (`string`) — stable machine-readable `code` from the JSON body (empty when absent).
 - `Message` (`string`) — human-readable `error` from the JSON body, or the trimmed raw body.
 - `RetryAfter` (`time.Duration`) — parsed `Retry-After` header duration (e.g. on `429`), or `0` when absent.
+
+## Breaking changes
+
+### `transfers.ByTx` now decodes the real response (behaviour fix)
+
+`ByTx` previously decoded a bare JSON array, but
+`GET /transfers/tx/{txHash}` returns an object, `{"transfers":[...]}` — so it
+failed against a real server every time. It now unwraps that envelope. The
+signature is unchanged: `ByTx(ctx, txHash) ([]Transfer, error)`.
+
+### `transfers.Page.Total` is now `*int`
+
+The API only returns `total` when the caller passes `includeTotal=true`. An
+absent field is meaningfully different from zero — returning 0 previously
+meant both "not requested" and "no results". Code that read `page.Total`
+unconditionally should now check for nil. With `tc` a `*transfers.Client`:
+
+```go
+page, _ := tc.Incoming(ctx, addr, &transfers.ListParams{IncludeTotal: true})
+if page.Total != nil {
+    fmt.Println("total:", *page.Total)
+}
+```
+
+### `transfers.Page.HasMore bool` added
+
+The primary pagination signal. The API always returns `hasMore`; `Total` is
+only present when explicitly requested and is slower to compute.
+
+### `transfers.ListParams.IncludeTotal bool` added
+
+Setting it sends `includeTotal=true`, which is what makes the API include
+`total` (decoded into `Page.Total *int`) in the response.
+
+### `webhooks.Subscription.Filter` is now `*WebhookFilter` (was `*string`)
+
+Previously `*string`, which could not decode the actual filter object the API
+returns. Any subscription with a filter set would fail to decode before this
+fix. The new type is:
+
+```go
+type WebhookFilter struct {
+    Contract  *string `json:"contract,omitempty"`
+    From      *string `json:"from,omitempty"`
+    To        *string `json:"to,omitempty"`
+    MinAmount *string `json:"min_amount,omitempty"`
+}
+```
+
+Every field is optional, and `min_amount` is a string, matching
+`webhookFilterSchema`. A `nil` `Filter` on a `Subscription` means no filter
+is configured (the API returns `"filter": null`).
+
+### `status.Status` gains `Status`, `Network`, and `Networks`; ledger fields are now `*int64`
+
+The `/status` response has always included these fields; the struct was
+missing them. The added fields are `Status string` (`"healthy"` or
+`"degraded"`), `Network string`, and
+`Networks map[string]NetworkStatus`, where `NetworkStatus` carries
+`LastIndexedLedger`, `LatestLedger`, and `LagLedgers` (each `*int64`),
+`Running bool`, and `Reason string`.
+
+Breaking: `status.Status.LastIndexedLedger`, `LatestLedger`, and
+`LagLedgers` changed from `int64` to `*int64` (nullable) to match the API —
+the server returns `null` for these when the indexer has not committed a
+ledger yet or the latest ledger is unknown. Check for nil before
+dereferencing.
 
 ## Coverage
 
