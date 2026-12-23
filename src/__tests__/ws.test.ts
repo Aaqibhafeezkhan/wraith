@@ -24,6 +24,7 @@ import { transferEmitter, type TransferEvent } from "../events";
 import {
   attachWebSocketServer,
   heartbeatIntervalMs,
+  MAX_HEARTBEAT_INTERVAL_MS,
   MIN_HEARTBEAT_INTERVAL_MS,
   type WebSocketServerHandle,
 } from "../ws";
@@ -450,5 +451,95 @@ describe("heartbeatIntervalMs", () => {
     expect(heartbeatIntervalMs()).toBe(MIN_HEARTBEAT_INTERVAL_MS);
     process.env.WS_HEARTBEAT_INTERVAL_MS = "5000";
     expect(heartbeatIntervalMs()).toBe(5_000);
+  });
+});
+
+// ── Heartbeat interval: text that is not a whole number (#649) ──────────────
+//
+// The setting was read with parseInt, which stops at the first letter. "30s"
+// became 30, the floor made it 1000, and an operator who wanted 30 seconds got
+// one second with no warning.
+
+describe("heartbeatIntervalMs with a setting that is not a whole number (#649)", () => {
+  const originalEnv = { ...process.env };
+  let warn: ReturnType<typeof jest.spyOn>;
+
+  beforeEach(() => {
+    warn = jest.spyOn(console, "warn").mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    warn.mockRestore();
+    process.env = { ...originalEnv };
+  });
+
+  it.each([
+    ["a number with a unit", "30s"],
+    ["a decimal", "1.5"],
+    ["one above the largest timer delay", "2147483648"],
+    ["a very large number", "99999999999999999999"],
+    ["a number with a letter suffix", "10k"],
+    ["an exponent", "3e4"],
+    ["a decimal that is a whole number", "30000.0"],
+    ["hexadecimal", "0x7530"],
+    ["text", "not-a-number"],
+  ])("gives 30000 and one warning for %s", (_name, value) => {
+    process.env.WS_HEARTBEAT_INTERVAL_MS = value;
+
+    expect(heartbeatIntervalMs()).toBe(30_000);
+
+    expect(warn).toHaveBeenCalledTimes(1);
+    const message = String(warn.mock.calls[0][0]);
+    expect(message).toContain("WS_HEARTBEAT_INTERVAL_MS");
+    expect(message).toContain(JSON.stringify(value));
+    expect(message).toContain("using default 30000");
+  });
+
+  it.each([
+    ["unset", undefined],
+    ["empty", ""],
+    ["only spaces", "   "],
+  ])("gives 30000 and no warning when the setting is %s", (_name, value) => {
+    if (value === undefined) delete process.env.WS_HEARTBEAT_INTERVAL_MS;
+    else process.env.WS_HEARTBEAT_INTERVAL_MS = value;
+
+    expect(heartbeatIntervalMs()).toBe(30_000);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["0", 30_000],
+    ["-5000", 30_000],
+    ["1", MIN_HEARTBEAT_INTERVAL_MS],
+    ["999", MIN_HEARTBEAT_INTERVAL_MS],
+    ["1000", 1_000],
+    ["30000", 30_000],
+    [" 45000 ", 45_000],
+  ])("keeps today's rule for %j, with no warning", (value, expected) => {
+    process.env.WS_HEARTBEAT_INTERVAL_MS = value;
+
+    expect(heartbeatIntervalMs()).toBe(expected);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("accepts the largest delay a timer holds, and nothing above it", () => {
+    expect(MAX_HEARTBEAT_INTERVAL_MS).toBe(2_147_483_647);
+
+    process.env.WS_HEARTBEAT_INTERVAL_MS = "2147483647";
+    expect(heartbeatIntervalMs()).toBe(2_147_483_647);
+    expect(warn).not.toHaveBeenCalled();
+
+    process.env.WS_HEARTBEAT_INTERVAL_MS = "2147483648";
+    expect(heartbeatIntervalMs()).toBe(30_000);
+    expect(warn).toHaveBeenCalledTimes(1);
+  });
+
+  it("never gives a delay that Node would turn into 1 ms", () => {
+    for (const value of ["30s", "2147483648", "9007199254740993", "1e12"]) {
+      process.env.WS_HEARTBEAT_INTERVAL_MS = value;
+      const interval = heartbeatIntervalMs();
+      expect(interval).toBeGreaterThanOrEqual(MIN_HEARTBEAT_INTERVAL_MS);
+      expect(interval).toBeLessThanOrEqual(MAX_HEARTBEAT_INTERVAL_MS);
+    }
   });
 });
