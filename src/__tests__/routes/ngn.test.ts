@@ -1495,3 +1495,63 @@ describe("rate limiting on creating routes", () => {
     });
   });
 });
+
+/** The rate is one allowance that everybody shares, so a request that cannot become an order must not spend it. */
+describe("a request that cannot become an order asks nobody for a rate", () => {
+  const order = { customerRef: "u", amountStableCoin: 6, walletAddress: G_ADDRESS, rate: 1, coin: "xlm" };
+  const bill = {
+    customerRef: "u",
+    billCategory: "airtime",
+    provider: "MTN",
+    customerId: "08012345678",
+    amountNgn: 1000,
+    amountStableCoin: 0.75,
+    rate: 1333,
+    coin: "xlm",
+    refundAddress: G_ADDRESS,
+  };
+
+  function nobodyAsked() {
+    expect(getOnrampRate).not.toHaveBeenCalled();
+    expect(getSellRate).not.toHaveBeenCalled();
+    expect(createOnrampOrder).not.toHaveBeenCalled();
+    expect(payBill).not.toHaveBeenCalled();
+  }
+
+  it("an order that does not say who buys", async () => {
+    const res = await mainnet(
+      request(makeApp()).post("/ngn/onramp/orders").send({ ...order, customerRef: undefined }),
+    );
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/customerRef is required/);
+    nobodyAsked();
+  });
+
+  it.each([0, -1, "abc"])("an order at the rate %p", async (rate) => {
+    const res = await mainnet(request(makeApp()).post("/ngn/onramp/orders").send({ ...order, rate }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/rate is required/);
+    nobodyAsked();
+  });
+
+  it.each(["customerRef", "provider", "customerId"])("a bill without %s", async (field) => {
+    const res = await mainnet(request(makeApp()).post("/ngn/bills").send({ ...bill, [field]: undefined }));
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/customerRef, provider and customerId are required/);
+    nobodyAsked();
+  });
+});
+
+describe("data bundles", () => {
+  it("lists all of them, or the ones of one provider", async () => {
+    const app = makeApp();
+    const all = await mainnet(request(app).get("/ngn/bills/data-bundles"));
+    const some = await mainnet(request(app).get("/ngn/bills/data-bundles?provider=mtn"));
+
+    expect(all.status).toBe(200);
+    expect(some.status).toBe(200);
+    const providers = (body: { bundles: { provider: string }[] }) => new Set(body.bundles.map((one) => one.provider));
+    expect(providers(all.body).size).toBeGreaterThan(1);
+    expect([...providers(some.body)]).toEqual(["MTN"]);
+  });
+});

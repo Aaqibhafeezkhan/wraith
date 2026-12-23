@@ -1246,3 +1246,50 @@ describe("GET /offramp/orders/:orderId — status poll (#458)", () => {
     expect(mockReconcile.mock.calls[0][0]).toMatchObject({ orderId: LINQ_ID, status: "settled" });
   });
 });
+
+/** What is answered here: a repeated question, and requests that no order can come from. */
+describe("answers that need no provider", () => {
+  it("serves a repeated rate question from one price", async () => {
+    mockNgnPerCoin.mockReset();
+    mockNgnPerCoin.mockResolvedValue(290);
+    const app = makeApp();
+
+    const first = await request(app).get("/offramp/rate").query({ coin: "xlm" });
+    const second = await request(app).get("/offramp/rate").query({ coin: "xlm" });
+
+    expect(second.status).toBe(200);
+    expect(second.body).toEqual(first.body);
+    expect(mockNgnPerCoin).toHaveBeenCalledTimes(1);
+  });
+
+  it("asks for the bank and the account number before it checks an account", async () => {
+    const app = makeApp();
+    for (const sent of [{}, { bankCode: "058" }, { accountNumber: "0123456789" }]) {
+      const res = await request(app).post("/offramp/verify-bank").send(sent);
+      expect(res.status).toBe(400);
+      expect(res.body.code).toBe("invalid_request");
+    }
+  });
+
+  it("asks for an address on the trustline check", async () => {
+    const res = await request(makeApp()).get("/offramp/trustline");
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_request");
+  });
+
+  it("says that a contract address cannot take a refund", async () => {
+    const res = await request(makeApp())
+      .get("/offramp/trustline")
+      .query({ address: `C${"A".repeat(55)}` });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_address");
+    expect(res.body.error).toMatch(/classic fee-payer address/);
+  });
+
+  it("refuses a refund address that is not text, and creates no order", async () => {
+    const res = await place(makeApp(), { refundAddress: 12345 });
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_request");
+    expect(mockCreate).not.toHaveBeenCalled();
+  });
+});
