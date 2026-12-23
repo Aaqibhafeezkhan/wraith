@@ -56,22 +56,30 @@ class Transfer:
 
 @dataclass
 class TransferPage:
-    """A page of transfers plus pagination metadata."""
+    """A page of transfers plus pagination metadata.
+
+    ``has_more`` is the API's ``hasMore``: whether another page exists. It is
+    ``None`` when the server did not send it. It is the last field, so code
+    that builds a page by position still works.
+    """
 
     transfers: List[Transfer]
     total: Optional[int] = None
     limit: Optional[int] = None
     offset: Optional[int] = None
     next_cursor: Optional[str] = None
+    has_more: Optional[bool] = None
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "TransferPage":
+        has_more_val = data.get("hasMore")
         return cls(
             transfers=[Transfer.from_dict(t) for t in data.get("transfers", [])],
             total=_opt_int(data.get("total")),
             limit=_opt_int(data.get("limit")),
             offset=_opt_int(data.get("offset")),
             next_cursor=data.get("nextCursor"),
+            has_more=bool(has_more_val) if has_more_val is not None else None,
         )
 
 

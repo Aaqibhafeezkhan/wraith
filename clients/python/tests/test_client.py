@@ -10,6 +10,7 @@ import pytest
 import responses
 
 from wraith import WraithAPIError, WraithClient
+from wraith.models import NftTransferPage, TransferPage
 
 BASE = "https://wraith.test"
 
@@ -683,3 +684,146 @@ def test_extra_headers_sent_on_every_request():
     for call in responses.calls:
         assert call.request.headers["X-API-Key"] == "secret-key"
         assert call.request.headers["X-Custom"] == "1"
+
+
+# --- TransferPage.has_more (#651) -------------------------------------------
+#
+# The API sends hasMore with every page of transfers. TransferPage dropped it,
+# so page.has_more raised an AttributeError, while NftTransferPage had it.
+
+def _transfer_page_body(**extra):
+    body = {
+        "total": 3,
+        "limit": 1,
+        "offset": 0,
+        "nextCursor": "cursor-2",
+        "transfers": [
+            {
+                "id": 1,
+                "contractId": "CSAC",
+                "eventType": "transfer",
+                "fromAddress": "GFROM",
+                "toAddress": "GABC",
+                "amount": "10000000",
+                "ledger": 100,
+                "ledgerClosedAt": "2026-01-01T00:00:00Z",
+                "txHash": "deadbeef",
+                "eventId": "evt-1",
+                "isSac": True,
+            }
+        ],
+    }
+    body.update(extra)
+    return body
+
+
+@responses.activate
+def test_incoming_transfers_keeps_has_more_true(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json=_transfer_page_body(hasMore=True),
+        status=200,
+    )
+
+    page = client.incoming_transfers("GABC", limit=1)
+
+    assert page.has_more is True
+    # The rest of the page is read as before.
+    assert page.total == 3
+    assert page.limit == 1
+    assert page.offset == 0
+    assert page.next_cursor == "cursor-2"
+    assert len(page.transfers) == 1
+
+
+@responses.activate
+def test_incoming_transfers_keeps_has_more_false(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json=_transfer_page_body(hasMore=False, nextCursor=None),
+        status=200,
+    )
+
+    page = client.incoming_transfers("GABC")
+
+    assert page.has_more is False
+    assert page.next_cursor is None
+
+
+@responses.activate
+def test_incoming_transfers_has_more_is_none_when_the_server_does_not_send_it(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json=_transfer_page_body(),
+        status=200,
+    )
+
+    page = client.incoming_transfers("GABC")
+
+    assert page.has_more is None
+
+
+@pytest.mark.parametrize(
+    "method, path",
+    [
+        ("incoming_transfers", "/transfers/incoming/GABC"),
+        ("outgoing_transfers", "/transfers/outgoing/GABC"),
+        ("address_transfers", "/transfers/address/GABC"),
+        ("account_transfers", "/accounts/GABC/transfers"),
+    ],
+)
+@pytest.mark.parametrize("sent, expected", [(True, True), (False, False)])
+@responses.activate
+def test_every_transfer_method_keeps_has_more(client, method, path, sent, expected):
+    responses.add(
+        responses.GET,
+        f"{BASE}{path}",
+        json=_transfer_page_body(hasMore=sent),
+        status=200,
+    )
+
+    page = getattr(client, method)("GABC")
+
+    assert isinstance(page, TransferPage)
+    assert page.has_more is expected
+
+
+@pytest.mark.parametrize(
+    "body, expected",
+    [
+        ({"hasMore": True}, True),
+        ({"hasMore": False}, False),
+        ({"hasMore": None}, None),
+        ({}, None),
+    ],
+)
+def test_transfer_page_from_dict_reads_has_more(body, expected):
+    assert TransferPage.from_dict({"transfers": [], **body}).has_more is expected
+
+
+def test_transfer_page_reads_has_more_the_way_the_nft_page_does():
+    for body in ({"hasMore": True}, {"hasMore": False}, {"hasMore": None}, {}):
+        data = {"transfers": [], **body}
+        assert TransferPage.from_dict(data).has_more is NftTransferPage.from_dict(data).has_more
+
+
+def test_transfer_page_built_by_position_still_works():
+    # has_more is the last field, so the five older fields keep their places.
+    page = TransferPage([], 7, 50, 0, "cursor")
+
+    assert (page.total, page.limit, page.offset, page.next_cursor) == (7, 50, 0, "cursor")
+    assert page.has_more is None
+    assert [f for f in TransferPage.__dataclass_fields__][-1] == "has_more"
+
+
+def test_readme_pagination_example_uses_has_more():
+    from pathlib import Path
+
+    readme = (Path(__file__).resolve().parents[1] / "README.md").read_text(encoding="utf-8")
+
+    assert "if page.has_more:" in readme
+    assert "cursor=page.next_cursor" in readme
+    assert "if page.next_cursor:" not in readme
