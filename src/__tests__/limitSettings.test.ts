@@ -15,6 +15,7 @@ jest.mock("../indexer", () => ({ isIndexerStopped: jest.fn().mockReturnValue(fal
 
 import { createNgnRouter } from "../api/ngn";
 import { createOfframpRouter } from "../api/offramp";
+import { createWebhooksRouter } from "../api/webhooks";
 import { networkMiddleware } from "../middleware/network";
 import { MAX_REQUESTS_RANGE, WINDOW_MS_RANGE, readLimitEnv } from "../utils/env";
 
@@ -129,6 +130,11 @@ const LIMITERS: [string, string, string, number, number, () => Send][] = [
     () => {
       const app = appWith("/offramp", createOfframpRouter());
       return () => request(app).get("/offramp/orders/example");
+    }],
+  ["webhook lookups", "WEBHOOK_LOOKUP_WINDOW_MS", "WEBHOOK_LOOKUP_MAX_FAILURES", 10, 900,
+    () => {
+      const app = appWith("/webhooks", createWebhooksRouter());
+      return () => request(app).get("/webhooks/1/deliveries");
     }],
   ["every request, per address", "RATE_LIMIT_WINDOW_MS", "RATE_LIMIT_MAX", 60, 60,
     () => {

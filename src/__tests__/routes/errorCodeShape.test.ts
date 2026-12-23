@@ -132,10 +132,19 @@ describe("webhooks (src/api/webhooks.ts)", () => {
   it("DELETE /webhooks/:id: no such subscription", async () => {
     (prisma.webhookSubscription.findUnique as jest.Mock).mockResolvedValue(null);
 
-    const res = await request(appWith(createWebhooksRouter(), "/webhooks")).delete("/webhooks/999");
+    const res = await request(appWith(createWebhooksRouter(), "/webhooks"))
+      .delete("/webhooks/999")
+      .set("Authorization", "Bearer example");
 
     expect(res.status).toBe(404);
     expectErrorCode(res.body, "not_found");
+  });
+
+  it("GET /webhooks: no secret", async () => {
+    const res = await request(appWith(createWebhooksRouter(), "/webhooks")).get("/webhooks");
+
+    expect(res.status).toBe(401);
+    expectErrorCode(res.body, "unauthorized");
   });
 });
 

@@ -5921,6 +5921,7 @@
     "/webhooks": {
       "post": {
         "summary": "Create a webhook subscription",
+        "description": "Open to everybody. Keep the `secret`: it signs the deliveries, and the other webhook routes ask for it as `Authorization: Bearer <secret>`. Choose a long random one, such as the output of `openssl rand -hex 32`.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -6135,6 +6136,12 @@
       },
       "get": {
         "summary": "List webhook subscriptions",
+        "description": "Lists the subscriptions created with the secret in `Authorization: Bearer <secret>`. The operator token of the deployment lists all of them. The answer never contains a secret.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "responses": {
           "200": {
             "description": "OK",
@@ -6228,8 +6235,58 @@
               }
             }
           },
+          "401": {
+            "description": "No webhook secret was sent, or no subscription was created with it (code: unauthorized)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "Not Found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed webhook requests from this IP (code: veil_rate_limited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6284,6 +6341,12 @@
     "/webhooks/{id}": {
       "delete": {
         "summary": "Delete a webhook subscription",
+        "description": "Deletes the subscription and its delivery history. Needs the secret it was created with, as `Authorization: Bearer <secret>`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "schema": {
@@ -6342,8 +6405,58 @@
               }
             }
           },
+          "401": {
+            "description": "No webhook secret was sent (code: unauthorized)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not Found",
+            "description": "Unknown id, or a secret that is not the one of this subscription (code: not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed webhook requests from this IP (code: veil_rate_limited)",
             "content": {
               "application/json": {
                 "schema": {
@@ -6398,6 +6511,12 @@
     "/webhooks/{id}/deliveries": {
       "get": {
         "summary": "Webhook delivery log",
+        "description": "Needs the secret the subscription was created with, as `Authorization: Bearer <secret>`.",
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
         "parameters": [
           {
             "schema": {
@@ -6552,8 +6671,58 @@
               }
             }
           },
+          "401": {
+            "description": "No webhook secret was sent (code: unauthorized)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
           "404": {
-            "description": "Not Found",
+            "description": "Unknown id, or a secret that is not the one of this subscription (code: not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Human-readable message, for display."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable code to branch on. Wraith codes are a closed, documented set; a client must default on any value it does not recognise.",
+                      "example": "invalid_request"
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many failed webhook requests from this IP (code: veil_rate_limited)",
             "content": {
               "application/json": {
                 "schema": {

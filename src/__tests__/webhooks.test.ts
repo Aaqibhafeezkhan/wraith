@@ -5,12 +5,15 @@
  *   - HMAC signature generation and verification
  *   - Filter evaluation (contract, from, to, min_amount)
  *   - REST endpoints (POST/GET/DELETE /webhooks, GET /webhooks/:id/deliveries)
- *     with the DB layer mocked
+ *     and the secret they ask for, with the DB layer mocked
  */
 
 import crypto from "crypto";
+import type { Request } from "express";
 import supertest from "supertest";
 import { createApp } from "../api";
+import { presentedSecret, secretMatches } from "../api/webhookAccess";
+import { withOpenApiResponseValidation } from "../openapi/responseValidator";
 import { signPayload, matchesFilter } from "../workers/webhooks";
 import type { TransferEvent } from "../events";
 
@@ -73,6 +76,12 @@ jest.mock("../workers/webhooks", () => ({
 const { prisma } = require("../db");
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+const OWN_SECRET = `own-${crypto.randomUUID()}`;
+const OTHER_SECRET = `other-${crypto.randomUUID()}`;
+
+/** A new app has a new limiter, so no test spends the budget of another. */
+const newApp = () => withOpenApiResponseValidation(createApp());
+
 const makeTransfer = (overrides: Partial<TransferEvent> = {}): TransferEvent => ({
   contractId:     "CBC42KFZO33TYVFDOUXFRWXYYXHFGH7W5GM4IJQSXKGFINKL2XPP4XTE",
   eventType:      "transfer",
@@ -195,62 +204,243 @@ describe("POST /webhooks", () => {
 });
 
 describe("GET /webhooks", () => {
-  const app = createApp();
+  const operator = `operator-${crypto.randomUUID()}`;
+  const now = "2026-01-01T00:00:00.000Z";
+  const row = (id: number, secret: string) => ({
+    id, url: `https://example.com/${id}`, filter: null, active: true,
+    createdAt: now, updatedAt: now, secret,
+  });
+  let app: ReturnType<typeof newApp>;
 
-  it("returns subscription list without secrets", async () => {
-    prisma.webhookSubscription.findMany.mockResolvedValueOnce([
-      { id: 1, url: "https://a.com", filter: null, active: true, createdAt: new Date(), updatedAt: new Date() },
+  beforeEach(() => {
+    process.env.OPS_TOKEN = operator;
+    prisma.webhookSubscription.findMany.mockReset().mockResolvedValue([
+      row(1, OWN_SECRET), row(2, OTHER_SECRET), row(3, OWN_SECRET),
     ]);
+    app = newApp();
+  });
+  afterEach(() => {
+    delete process.env.OPS_TOKEN;
+    prisma.webhookSubscription.findMany.mockReset().mockResolvedValue([]);
+  });
 
-    const res = await supertest(app).get("/webhooks");
+  it("gives the subscriptions created with the secret, and never the secret", async () => {
+    const res = await supertest(app).get("/webhooks").set("Authorization", `Bearer ${OWN_SECRET}`);
+
     expect(res.status).toBe(200);
-    expect(res.body.subscriptions).toHaveLength(1);
-    expect(res.body.subscriptions[0]).not.toHaveProperty("secret");
+    expect(res.body.subscriptions.map((sub: { id: number }) => sub.id)).toEqual([1, 3]);
+    expect(res.text).not.toContain(OWN_SECRET);
+    expect(res.text).not.toContain(OTHER_SECRET);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("gives the operator all of them, without reading the secrets", async () => {
+    const res = await supertest(app).get("/webhooks").set("Authorization", `Bearer ${operator}`);
+
+    expect(res.status).toBe(200);
+    expect(res.body.subscriptions).toHaveLength(3);
+    const { select } = prisma.webhookSubscription.findMany.mock.calls[0][0];
+    expect(select).not.toHaveProperty("secret");
+  });
+
+  it.each([
+    ["no header", undefined],
+    ["a secret of no subscription", "Bearer someone-else"],
+    ["another scheme", `Basic ${OWN_SECRET}`],
+    ["an empty secret", "Bearer "],
+    ["the start of a secret", `Bearer ${OWN_SECRET.slice(0, -1)}`],
+    ["a longer text", `Bearer ${OWN_SECRET}x`],
+  ])("answers 401 to %s", async (_name, header) => {
+    const req = supertest(app).get("/webhooks");
+    if (header !== undefined) req.set("Authorization", header);
+    const res = await req;
+
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({
+      error: "The secret of the webhook subscription is required",
+      code: "unauthorized",
+    });
+    expect(res.headers["www-authenticate"]).toBe("Bearer");
+  });
+
+  it("knows no operator when OPS_TOKEN is not set", async () => {
+    delete process.env.OPS_TOKEN;
+
+    const res = await supertest(app).get("/webhooks").set("Authorization", `Bearer ${operator}`);
+
+    expect(res.status).toBe(401);
   });
 });
 
-describe("DELETE /webhooks/:id", () => {
-  const app = createApp();
+/** The two routes about one subscription, which ask for the same proof. */
+describe.each([
+  ["DELETE /webhooks/:id", "delete", (id: number | string) => `/webhooks/${id}`],
+  ["GET /webhooks/:id/deliveries", "get", (id: number | string) => `/webhooks/${id}/deliveries`],
+] as const)("%s", (_name, method, path) => {
+  let app: ReturnType<typeof newApp>;
+  const send = (id: number | string, header?: string | string[]) => {
+    const req = supertest(app)[method](path(id));
+    // An array sends the header twice, which the types do not describe.
+    return header === undefined ? req : req.set("Authorization", header as string);
+  };
 
-  it("deletes an existing subscription", async () => {
-    prisma.webhookSubscription.findUnique.mockResolvedValueOnce({ id: 1 });
+  beforeEach(() => {
+    jest.clearAllMocks();
+    app = newApp();
+    prisma.webhookSubscription.findUnique.mockReset().mockImplementation(
+      async ({ where }: { where: { id: number } }) =>
+        where.id === 1 ? { secret: OWN_SECRET } : null,
+    );
+    prisma.webhookSubscription.delete.mockResolvedValue({ id: 1 });
+  });
+
+  it("answers the holder of the secret", async () => {
+    const res = await send(1, `Bearer ${OWN_SECRET}`);
+
+    expect(res.status).toBe(200);
+    expect(res.headers["cache-control"]).toBe("no-store");
+  });
+
+  it("answers an unknown id and a wrong secret in the same way", async () => {
+    const wrong = await send(1, `Bearer ${OTHER_SECRET}`);
+    const unknown = await send(999, `Bearer ${OTHER_SECRET}`);
+
+    expect(wrong.status).toBe(404);
+    expect(wrong.body).toEqual({ error: "Subscription not found", code: "not_found" });
+    expect(unknown.status).toBe(wrong.status);
+    expect(unknown.text).toBe(wrong.text);
+    expect(Object.keys(unknown.headers).sort()).toEqual(Object.keys(wrong.headers).sort());
+    expect(prisma.webhookSubscription.delete).not.toHaveBeenCalled();
+    expect(prisma.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("answers an id too large for the column like any unknown id", async () => {
+    const res = await send("99999999999", `Bearer ${OWN_SECRET}`);
+
+    expect(res.status).toBe(404);
+    expect(prisma.webhookSubscription.findUnique).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no header", undefined],
+    ["an empty secret", "Bearer   "],
+    ["another scheme", `Basic ${OWN_SECRET}`],
+  ])("answers 401 to %s, for every id and before looking it up", async (_label, header) => {
+    const known = await send(1, header);
+    const unknown = await send(999, header);
+
+    expect(known.status).toBe(401);
+    expect(known.body.code).toBe("unauthorized");
+    expect(known.headers["www-authenticate"]).toBe("Bearer");
+    expect(unknown.status).toBe(401);
+    expect(unknown.text).toBe(known.text);
+    expect(prisma.webhookSubscription.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("reads the first of two Authorization headers", async () => {
+    expect((await send(1, [`Bearer ${OWN_SECRET}`, "Bearer other"])).status).toBe(200);
+    expect((await send(1, ["Bearer other", `Bearer ${OWN_SECRET}`])).status).toBe(404);
+  });
+
+  it("limits how many secrets one caller may get wrong", async () => {
+    for (let i = 0; i < 10; i++) {
+      expect((await send(1, `Bearer guess-${i}`)).status).toBe(404);
+    }
+    const res = await send(1, `Bearer ${OWN_SECRET}`);
+
+    expect(res.status).toBe(429);
+    expect(res.body.code).toBe("veil_rate_limited");
+  });
+
+  it("does not count the calls of the holder", async () => {
+    for (let i = 0; i < 12; i++) {
+      expect((await send(1, `Bearer ${OWN_SECRET}`)).status).toBe(200);
+    }
+  });
+});
+
+describe("with the secret of the subscription", () => {
+  beforeEach(() => {
+    prisma.webhookSubscription.findUnique.mockReset().mockResolvedValue({ secret: OWN_SECRET });
+  });
+  afterAll(() => prisma.webhookSubscription.findUnique.mockReset());
+
+  it("deletes it", async () => {
     prisma.webhookSubscription.delete.mockResolvedValueOnce({ id: 1 });
 
-    const res = await supertest(app).delete("/webhooks/1");
+    const res = await supertest(newApp())
+      .delete("/webhooks/1")
+      .set("Authorization", `Bearer ${OWN_SECRET}`);
+
     expect(res.status).toBe(200);
-    expect(res.body.ok).toBe(true);
+    expect(res.body).toEqual({ ok: true });
+    expect(prisma.webhookSubscription.delete).toHaveBeenCalledWith({ where: { id: 1 } });
   });
-
-  it("returns 404 when subscription does not exist", async () => {
-    prisma.webhookSubscription.findUnique.mockResolvedValueOnce(null);
-
-    const res = await supertest(app).delete("/webhooks/999");
-    expect(res.status).toBe(404);
-  });
-});
-
-describe("GET /webhooks/:id/deliveries", () => {
-  const app = createApp();
 
   it("returns paginated delivery log", async () => {
-    prisma.webhookSubscription.findUnique.mockResolvedValueOnce({ id: 1 });
+    const at = "2026-01-01T00:00:00.000Z";
     prisma.$transaction.mockResolvedValueOnce([2, [
-      { id: 1, eventId: "evt-1", status: "success", attempts: 1, lastStatusCode: 200, lastError: null, nextRetryAt: null, deliveredAt: new Date(), createdAt: new Date() },
-      { id: 2, eventId: "evt-2", status: "failed",  attempts: 5, lastStatusCode: 503, lastError: "timeout", nextRetryAt: null, deliveredAt: null, createdAt: new Date() },
+      { id: 1, eventId: "evt-1", status: "success", attempts: 1, lastStatusCode: 200, lastError: null, nextRetryAt: null, deliveredAt: at, createdAt: at },
+      { id: 2, eventId: "evt-2", status: "failed",  attempts: 5, lastStatusCode: 503, lastError: "timeout", nextRetryAt: null, deliveredAt: null, createdAt: at },
     ]]);
 
-    const res = await supertest(app).get("/webhooks/1/deliveries");
+    const res = await supertest(newApp())
+      .get("/webhooks/1/deliveries")
+      .set("Authorization", `Bearer ${OWN_SECRET}`);
+
     expect(res.status).toBe(200);
     expect(res.body.total).toBe(2);
     expect(res.body.deliveries).toHaveLength(2);
   });
 
-  it("returns 404 for unknown subscription", async () => {
-    prisma.webhookSubscription.findUnique.mockResolvedValueOnce(null);
+  it("checks the secret before the query, so a bad query says nothing about the id", async () => {
+    const app = newApp();
+    const get = (secret: string) =>
+      supertest(app)
+        .get("/webhooks/1/deliveries?limit=none")
+        .set("Authorization", `Bearer ${secret}`);
 
-    const res = await supertest(app).get("/webhooks/999/deliveries");
-    expect(res.status).toBe(404);
+    expect((await get(OTHER_SECRET)).status).toBe(404);
+    expect((await get(OWN_SECRET)).status).toBe(400);
   });
+});
+
+describe("the secret in the Authorization header", () => {
+  const request = (authorization?: string) =>
+    ({ headers: authorization === undefined ? {} : { authorization } }) as Request;
+  /** What Node makes of a header that was sent as UTF-8. */
+  const onTheWire = (text: string) => Buffer.from(text, "utf8").toString("latin1");
+
+  it.each([
+    ["letters and digits", "abc123"],
+    ["one character", "a"],
+    ["spaces inside", "correct horse battery"],
+    ["letters outside ASCII", "cl\u00e9 \u5bc6\u94a5"],
+    ["a last byte that Latin-1 reads as white space", "voil\u00e0"],
+    ["8,000 characters", "x".repeat(8000)],
+  ])("is read back whole: %s", (_name, secret) => {
+    const presented = presentedSecret(request(onTheWire(`Bearer ${secret}`)));
+
+    expect(presented).toBe(secret);
+    expect(secretMatches(presented!, secret)).toBe(true);
+    expect(secretMatches(presented!, `${secret}x`)).toBe(false);
+  });
+
+  it("matches a stored secret that ends with a line break", () => {
+    expect(secretMatches("abc123", "abc123\n")).toBe(true);
+  });
+
+  it("matches nothing when there is no subscription, whatever is presented", () => {
+    expect(secretMatches("absent", undefined)).toBe(false);
+    expect(secretMatches("absent", null)).toBe(false);
+  });
+
+  it.each([undefined, "", "Bearer", "Bearer ", "Bearer    ", "abc123", "Basic abc123"])(
+    "is absent from %j",
+    (header) => {
+      expect(presentedSecret(request(header))).toBeNull();
+    },
+  );
 });
 
 // ─── Retry sweep, claiming, concurrency, pruning & lifecycle ──────────────────

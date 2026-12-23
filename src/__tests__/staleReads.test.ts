@@ -178,10 +178,12 @@ describe("Graceful stale reads during RPC outage (#164)", () => {
       const subscriptions = [
         { id: "w1", url: "https://example.test/hook", filter: null, active: true },
       ];
-      mockWebhookFindMany.mockResolvedValue(subscriptions);
+      mockWebhookFindMany.mockResolvedValue(
+        subscriptions.map((subscription) => ({ ...subscription, secret: "example" })),
+      );
       mockGetLatestLedger.mockRejectedValue(new Error("Soroban RPC connection refused"));
 
-      const res = await request(app).get("/webhooks");
+      const res = await request(app).get("/webhooks").set("Authorization", "Bearer example");
 
       expect(res.status).toBe(200);
       expect(res.body).toEqual({ subscriptions });

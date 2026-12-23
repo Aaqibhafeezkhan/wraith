@@ -535,10 +535,26 @@ registry.registerPath({
   responses: transferListResponses,
 });
 
+const webhookLookupLimited = {
+  description: "Too many failed webhook requests from this IP (code: veil_rate_limited)",
+  content: { "application/json": { schema: errorResponseSchema } },
+};
+
+/** What a route answers when it needs the secret of one subscription. */
+const webhookOwnerErrorResponses = {
+  ...commonErrorResponses,
+  401: { description: "No webhook secret was sent (code: unauthorized)", content: { "application/json": { schema: errorResponseSchema } } },
+  404: { description: "Unknown id, or a secret that is not the one of this subscription (code: not_found)", content: { "application/json": { schema: errorResponseSchema } } },
+  429: webhookLookupLimited,
+};
+
 registry.registerPath({
   method: "post",
   path: "/webhooks",
   summary: "Create a webhook subscription",
+  description:
+    "Open to everybody. Keep the `secret`: it signs the deliveries, and the other webhook routes ask for it as " +
+    "`Authorization: Bearer <secret>`. Choose a long random one, such as the output of `openssl rand -hex 32`.",
   request: {
     body: {
       content: {
@@ -558,9 +574,15 @@ registry.registerPath({
   method: "get",
   path: "/webhooks",
   summary: "List webhook subscriptions",
+  description:
+    "Lists the subscriptions created with the secret in `Authorization: Bearer <secret>`. " +
+    "The operator token of the deployment lists all of them. The answer never contains a secret.",
+  security: [{ bearerAuth: [] }],
   responses: {
     200: { description: "OK", content: { "application/json": { schema: webhookSubscriptionsResponseSchema } } },
     ...commonErrorResponses,
+    401: { description: "No webhook secret was sent, or no subscription was created with it (code: unauthorized)", content: { "application/json": { schema: errorResponseSchema } } },
+    429: webhookLookupLimited,
   },
 });
 
@@ -568,12 +590,16 @@ registry.registerPath({
   method: "delete",
   path: "/webhooks/{id}",
   summary: "Delete a webhook subscription",
+  description:
+    "Deletes the subscription and its delivery history. Needs the secret it was created with, as " +
+    "`Authorization: Bearer <secret>`.",
+  security: [{ bearerAuth: [] }],
   request: {
     params: webhookDeleteParamsSchema,
   },
   responses: {
     200: { description: "OK", content: { "application/json": { schema: booleanOkResponseSchema } } },
-    ...commonErrorResponses,
+    ...webhookOwnerErrorResponses,
   },
 });
 
@@ -581,13 +607,16 @@ registry.registerPath({
   method: "get",
   path: "/webhooks/{id}/deliveries",
   summary: "Webhook delivery log",
+  description:
+    "Needs the secret the subscription was created with, as `Authorization: Bearer <secret>`.",
+  security: [{ bearerAuth: [] }],
   request: {
     params: webhookDeliveriesParamsSchema,
     query: webhookDeliveriesQuerySchema,
   },
   responses: {
     200: { description: "OK", content: { "application/json": { schema: webhookDeliveriesResponseSchema } } },
-    ...commonErrorResponses,
+    ...webhookOwnerErrorResponses,
   },
 });
 

@@ -192,6 +192,19 @@ describe("the API", () => {
     expect(createSubscription).toHaveBeenCalledTimes(1);
   });
 
+  it("lets a browser on the list send the webhook secret", async () => {
+    const res = await request(app)
+      .options("/webhooks/7")
+      .set("Origin", WALLET)
+      .set("Access-Control-Request-Method", "DELETE")
+      .set("Access-Control-Request-Headers", "authorization");
+
+    expect(res.status).toBe(204);
+    expect(res.headers["access-control-allow-origin"]).toBe(WALLET);
+    expect(res.headers["access-control-allow-headers"]).toMatch(/authorization/i);
+    expect(res.headers["access-control-allow-methods"]).toContain("DELETE");
+  });
+
   // ── A disallowed origin ────────────────────────────────────────────────────
 
   it("refuses an allow-listed surface to an origin that is not on the list", async () => {
