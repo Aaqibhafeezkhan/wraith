@@ -7,6 +7,7 @@ jest.mock("../../db", () => ({
   queryAllTransfers: jest.fn(),
   queryByTxHash: jest.fn(),
   querySummary: jest.fn(),
+  queryNftTransfers: jest.fn(),
   getLastIndexedLedger: jest.fn(),
   prisma: {
     $queryRaw: jest.fn(),
@@ -28,7 +29,7 @@ jest.mock("../../indexer", () => ({
     .mockReturnValue({ startedAt: "2024-01-01T00:00:00.000Z", uptimeSeconds: 0, totalIndexed: 0 }),
 }));
 
-import { queryTransfers, queryAllTransfers, queryByTxHash, querySummary, getLastIndexedLedger, prisma } from "../../db";
+import { queryTransfers, queryAllTransfers, queryByTxHash, querySummary, queryNftTransfers, getLastIndexedLedger, prisma } from "../../db";
 import { getLatestLedger } from "../../rpc";
 import { _resetTokenCache, initTokenCache } from "../../tokenCache";
 
@@ -37,16 +38,29 @@ const mockQueryTransfers = queryTransfers as jest.MockedFunction<typeof queryTra
 const mockQueryAllTransfers = queryAllTransfers as jest.MockedFunction<typeof queryAllTransfers>;
 const mockQueryByTxHash = queryByTxHash as jest.MockedFunction<typeof queryByTxHash>;
 const mockQuerySummary = querySummary as jest.MockedFunction<typeof querySummary>;
+const mockQueryNftTransfers = queryNftTransfers as jest.MockedFunction<typeof queryNftTransfers>;
 const mockGetLastIndexedLedger = getLastIndexedLedger as jest.MockedFunction<typeof getLastIndexedLedger>;
 const mockGetLatestLedger = getLatestLedger as jest.MockedFunction<typeof getLatestLedger>;
 
 // ── Seed data factory ─────────────────────────────────────────────────────────
 const CONTRACT_A = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM";
-const CONTRACT_B = "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBD2KM";
+const CONTRACT_B = "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4";
 
 const ALICE = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF";
-const BOB   = "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF";
-const CAROL = "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF";
+const BOB   = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGWF";
+const CAROL = "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGO6V";
+const UNKNOWN_ADDRESS = "GA5WUJ54Z23KILLCUOUNAKTPBVZWKMQVO4O6EQ5GHLAERIMLLHNCSKYH";
+
+const ALL_INDEXED_ADDRESS_KINDS = [
+  "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", // Ed25519 public key
+  "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM", // Contract
+  "MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB5IG", // Muxed account
+  "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFMUE", // Claimable balance
+  "LAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABLIR", // Liquidity pool
+];
+
+const VALID_TX_HASH = "e6a506f95d3cd66a8ab3c0fbb9b47ab4a5d4ed35fb401c202a18a8c3d3231faa";
+const UNKNOWN_TX_HASH = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
 type TransferOverrides = Partial<Omit<ReturnType<typeof baseTransfer>, "fromAddress" | "toAddress">> & {
   fromAddress?: string | null;
@@ -68,7 +82,7 @@ function baseTransfer() {
     amount: "10000000000",        // 1000.0000000 tokens
     ledger: 1000,
     ledgerClosedAt: new Date("2025-01-01T00:00:00Z"),
-    txHash: "aaaa1111",
+    txHash: VALID_TX_HASH,
     eventId: "evt-001",
     isSac: false,
     createdAt: new Date("2025-01-01T00:00:01Z"),
@@ -103,8 +117,8 @@ const SEED_TRANSFERS = [
   // clawback events
   makeTransfer({ id: 18, eventId: "e-018", fromAddress: ALICE, toAddress: null, contractId: CONTRACT_B, eventType: "clawback", ledger: 1018, amount: "180000000" }),
   // Same txHash group for tx tests
-  makeTransfer({ id: 19, eventId: "e-019", fromAddress: BOB, toAddress: ALICE, contractId: CONTRACT_A, txHash: "txhash-multi", ledger: 1019, amount: "190000000" }),
-  makeTransfer({ id: 20, eventId: "e-020", fromAddress: CAROL, toAddress: ALICE, contractId: CONTRACT_B, txHash: "txhash-multi", ledger: 1019, amount: "200000000" }),
+  makeTransfer({ id: 19, eventId: "e-019", fromAddress: BOB, toAddress: ALICE, contractId: CONTRACT_A, txHash: VALID_TX_HASH, ledger: 1019, amount: "190000000" }),
+  makeTransfer({ id: 20, eventId: "e-020", fromAddress: CAROL, toAddress: ALICE, contractId: CONTRACT_B, txHash: VALID_TX_HASH, ledger: 1019, amount: "200000000" }),
 ];
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -187,11 +201,30 @@ describe("Transfer route handlers", () => {
     it("returns empty array for an unknown address", async () => {
       mockQueryTransfers.mockResolvedValue({ total: 0, transfers: [], hasMore: false, nextCursor: null });
 
-      const res = await request(app).get("/transfers/incoming/GUNKNOWNADDRESS");
+      const res = await request(app).get(`/transfers/incoming/${UNKNOWN_ADDRESS}`);
 
       expect(res.status).toBe(200);
       expect(res.body.total).toBe(0);
       expect(res.body.transfers).toHaveLength(0);
+    });
+
+    it("returns 400 for an invalid address", async () => {
+      const res = await request(app).get("/transfers/incoming/hello");
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid Stellar address");
+      expect(mockQueryTransfers).not.toHaveBeenCalled();
+    });
+
+    it("accepts every address kind the indexer stores", async () => {
+      for (const addr of ALL_INDEXED_ADDRESS_KINDS) {
+        mockQueryTransfers.mockResolvedValueOnce({ total: 0, transfers: [], hasMore: false, nextCursor: null });
+        const res = await request(app).get(`/transfers/incoming/${addr}`);
+        expect(res.status).toBe(200);
+        expect(mockQueryTransfers).toHaveBeenCalledWith(
+          expect.objectContaining({ address: addr })
+        );
+      }
     });
 
     it("forwards contractId filter to queryTransfers", async () => {
@@ -361,10 +394,29 @@ describe("Transfer route handlers", () => {
     it("returns empty array for address with no outgoing transfers", async () => {
       mockQueryTransfers.mockResolvedValue({ total: 0, transfers: [], hasMore: false, nextCursor: null });
 
-      const res = await request(app).get(`/transfers/outgoing/GNOBODY`);
+      const res = await request(app).get(`/transfers/outgoing/${UNKNOWN_ADDRESS}`);
 
       expect(res.status).toBe(200);
       expect(res.body.transfers).toHaveLength(0);
+    });
+
+    it("returns 400 for an invalid address", async () => {
+      const res = await request(app).get("/transfers/outgoing/hello");
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid Stellar address");
+      expect(mockQueryTransfers).not.toHaveBeenCalled();
+    });
+
+    it("accepts every address kind the indexer stores", async () => {
+      for (const addr of ALL_INDEXED_ADDRESS_KINDS) {
+        mockQueryTransfers.mockResolvedValueOnce({ total: 0, transfers: [], hasMore: false, nextCursor: null });
+        const res = await request(app).get(`/transfers/outgoing/${addr}`);
+        expect(res.status).toBe(200);
+        expect(mockQueryTransfers).toHaveBeenCalledWith(
+          expect.objectContaining({ address: addr })
+        );
+      }
     });
 
     it("attaches displayAmount for large i128 amounts", async () => {
@@ -415,10 +467,29 @@ describe("Transfer route handlers", () => {
     it("returns empty array for unknown address", async () => {
       mockQueryAllTransfers.mockResolvedValue({ total: 0, transfers: [], hasMore: false, nextCursor: null });
 
-      const res = await request(app).get("/transfers/address/GUNKNOWN");
+      const res = await request(app).get(`/transfers/address/${UNKNOWN_ADDRESS}`);
 
       expect(res.status).toBe(200);
       expect(res.body.total).toBe(0);
+    });
+
+    it("returns 400 for an invalid address", async () => {
+      const res = await request(app).get("/transfers/address/hello");
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid Stellar address");
+      expect(mockQueryAllTransfers).not.toHaveBeenCalled();
+    });
+
+    it("accepts every address kind the indexer stores", async () => {
+      for (const addr of ALL_INDEXED_ADDRESS_KINDS) {
+        mockQueryAllTransfers.mockResolvedValueOnce({ total: 0, transfers: [], hasMore: false, nextCursor: null });
+        const res = await request(app).get(`/transfers/address/${addr}`);
+        expect(res.status).toBe(200);
+        expect(mockQueryAllTransfers).toHaveBeenCalledWith(
+          expect.objectContaining({ address: addr })
+        );
+      }
     });
 
     it("honours pagination params", async () => {
@@ -517,20 +588,20 @@ describe("Transfer route handlers", () => {
   // ── /transfers/tx/:txHash ──────────────────────────────────────────────────
   describe("GET /transfers/tx/:txHash", () => {
     it("returns all transfers for a given transaction hash", async () => {
-      const txTransfers = SEED_TRANSFERS.filter((t) => t.txHash === "txhash-multi");
+      const txTransfers = SEED_TRANSFERS.filter((t) => t.txHash === VALID_TX_HASH);
       mockQueryByTxHash.mockResolvedValue(txTransfers);
 
-      const res = await request(app).get("/transfers/tx/txhash-multi");
+      const res = await request(app).get(`/transfers/tx/${VALID_TX_HASH}`);
 
       expect(res.status).toBe(200);
-      expect(res.body.transfers).toHaveLength(2);
+      expect(res.body.transfers).toHaveLength(txTransfers.length);
       expect(res.body.transfers[0]).toHaveProperty("displayAmount");
     });
 
     it("returns empty array for unknown txHash", async () => {
       mockQueryByTxHash.mockResolvedValue([]);
 
-      const res = await request(app).get("/transfers/tx/nonexistent");
+      const res = await request(app).get(`/transfers/tx/${UNKNOWN_TX_HASH}`);
 
       expect(res.status).toBe(200);
       expect(res.body.transfers).toHaveLength(0);
@@ -539,9 +610,26 @@ describe("Transfer route handlers", () => {
     it("calls queryByTxHash with the exact txHash from path", async () => {
       mockQueryByTxHash.mockResolvedValue([]);
 
-      await request(app).get("/transfers/tx/abc123def456");
+      await request(app).get(`/transfers/tx/${UNKNOWN_TX_HASH}`);
 
-      expect(mockQueryByTxHash).toHaveBeenCalledWith("abc123def456", "testnet");
+      expect(mockQueryByTxHash).toHaveBeenCalledWith(UNKNOWN_TX_HASH, "testnet");
+    });
+
+    it("returns 400 for an invalid txHash that is too short", async () => {
+      const res = await request(app).get("/transfers/tx/abc123");
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid transaction hash: Must be 64 hex characters");
+      expect(mockQueryByTxHash).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for an invalid txHash containing non-hex characters", async () => {
+      const nonHexHash = "g".repeat(64);
+      const res = await request(app).get(`/transfers/tx/${nonHexHash}`);
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid transaction hash: Must be 64 hex characters");
+      expect(mockQueryByTxHash).not.toHaveBeenCalled();
     });
   });
 
@@ -573,10 +661,29 @@ describe("Transfer route handlers", () => {
     it("returns empty tokens array for unknown address", async () => {
       mockQuerySummary.mockResolvedValue([]);
 
-      const res = await request(app).get("/summary/GNOBODY");
+      const res = await request(app).get(`/summary/${UNKNOWN_ADDRESS}`);
 
       expect(res.status).toBe(200);
       expect(res.body.tokens).toHaveLength(0);
+    });
+
+    it("returns 400 for an invalid address", async () => {
+      const res = await request(app).get("/summary/hello");
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid Stellar address");
+      expect(mockQuerySummary).not.toHaveBeenCalled();
+    });
+
+    it("accepts every address kind the indexer stores", async () => {
+      for (const addr of ALL_INDEXED_ADDRESS_KINDS) {
+        mockQuerySummary.mockResolvedValueOnce([]);
+        const res = await request(app).get(`/summary/${addr}`);
+        expect(res.status).toBe(200);
+        expect(mockQuerySummary).toHaveBeenCalledWith(
+          expect.objectContaining({ address: addr })
+        );
+      }
     });
 
     it("passes date window to querySummary", async () => {
@@ -589,6 +696,40 @@ describe("Transfer route handlers", () => {
       const call = mockQuerySummary.mock.calls[0][0];
       expect(call.fromDate).toBeInstanceOf(Date);
       expect(call.toDate).toBeInstanceOf(Date);
+    });
+  });
+
+  // ── /nfts/transfers ────────────────────────────────────────────────────────
+  describe("GET /nfts/transfers", () => {
+    it("returns 400 for an invalid address query filter", async () => {
+      mockQueryNftTransfers.mockClear();
+      const res = await request(app).get("/nfts/transfers").query({ address: "hello" });
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid Stellar address");
+      expect(mockQueryNftTransfers).not.toHaveBeenCalled();
+    });
+
+    it("treats empty address query param as omitted", async () => {
+      mockQueryNftTransfers.mockResolvedValueOnce({ transfers: [], hasMore: false, nextCursor: null });
+
+      const res = await request(app).get("/nfts/transfers").query({ address: "" });
+
+      expect(res.status).toBe(200);
+      expect(mockQueryNftTransfers).toHaveBeenCalledWith(
+        expect.objectContaining({ address: undefined })
+      );
+    });
+
+    it("accepts every address kind the indexer stores", async () => {
+      for (const addr of ALL_INDEXED_ADDRESS_KINDS) {
+        mockQueryNftTransfers.mockResolvedValueOnce({ transfers: [], hasMore: false, nextCursor: null });
+        const res = await request(app).get("/nfts/transfers").query({ address: addr });
+        expect(res.status).toBe(200);
+        expect(mockQueryNftTransfers).toHaveBeenCalledWith(
+          expect.objectContaining({ address: addr })
+        );
+      }
     });
   });
 
@@ -977,6 +1118,14 @@ describe("Transfer route handlers", () => {
       expect(res.status).toBe(200);
       expect(res.text).toContain('"CONTRACT\rWITH\rRETURNS"');
     });
+
+    it("returns 400 for an invalid address on export.csv", async () => {
+      const res = await request(app).get("/transfers/address/hello/export.csv");
+
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe("Invalid Stellar address");
+      expect(mockQueryAllTransfers).not.toHaveBeenCalled();
+    });
   });
 
   // ── JSON:API Content Negotiation ─────────────────────────────────────
@@ -1011,11 +1160,11 @@ describe("Transfer route handlers", () => {
     });
 
     it("returns JSON:API format for transfers/tx/:txHash", async () => {
-      const txTransfers = [makeTransfer({ txHash: "txhash-multi", ledger: 1019 })];
+      const txTransfers = [makeTransfer({ txHash: VALID_TX_HASH, ledger: 1019 })];
       mockQueryByTxHash.mockResolvedValue(txTransfers);
 
       const res = await request(app)
-        .get("/transfers/tx/txhash-multi")
+        .get(`/transfers/tx/${VALID_TX_HASH}`)
         .set("Accept", "application/vnd.api+json");
 
       expect(res.status).toBe(200);

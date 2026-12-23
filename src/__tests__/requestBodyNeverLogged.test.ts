@@ -128,7 +128,7 @@ describe("an unreadable request body", () => {
     );
 
     const res = await request(createApp())
-      .get("/transfers/incoming/GABCDEF")
+      .get("/transfers/incoming/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF")
       .set("x-request-id", "driver-request");
 
     expect(res.status).toBe(500);

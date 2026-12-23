@@ -241,7 +241,7 @@ describe("the real API", () => {
     // logged its lines under that same id rather than an unrelated one.
     (queryTransfers as jest.Mock).mockRejectedValueOnce(new Error("connect to postgres://secret-host failed"));
 
-    const res = await request(app).get("/transfers/incoming/GABCDEF").set(HEADER, "one-id-only");
+    const res = await request(app).get("/transfers/incoming/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF").set(HEADER, "one-id-only");
 
     expect(res.status).toBe(500);
     expect(res.headers[HEADER]).toBe("one-id-only");
