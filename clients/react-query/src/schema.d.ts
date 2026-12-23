@@ -238,6 +238,105 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ngn/availability": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Are the naira rails enabled on this deployment and network
+         * @description Answers the availability gate for the `/ngn` surface without calling the provider or spending the shared rate allowance. Matches `GET /offramp/availability`.
+         */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            available: true;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_network / network_not_enabled / mainnet_only) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/ngn/customers/status": {
         parameters: {
             query?: never;
@@ -476,6 +575,1608 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/ngn/customers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Provision a naira-rail customer
+         * @description One-time per person, not per order. Safe to call again with the same `customerRef`: the existing customer comes back with `created: false`, unchanged — a repeat with different details keeps the first ones. Persist the returned `customerRef`; when the email already belongs to another reference, that reference is returned with `reusedExistingRef: true` and is the one every later call must use.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                         * @example veil_a1b2c3d4e5f6
+                         */
+                        customerRef: string;
+                        /**
+                         * @description The customer's first name. Personal data.
+                         * @example Example
+                         */
+                        firstName: string;
+                        /**
+                         * @description The customer's last name. Personal data.
+                         * @example Person
+                         */
+                        lastName: string;
+                        /**
+                         * @description The customer's email address, forwarded to the provider as this customer's email of record. Personal data.
+                         * @example person@example.invalid
+                         */
+                        email: string;
+                        /** @description The customer's phone number. Personal data; no example is given for it. */
+                        phone: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The reference to use from now on. Persist this value and stop using the one sent if they differ — see `reusedExistingRef`.
+                             * @example veil_a1b2c3d4e5f6
+                             */
+                            customerRef: string;
+                            /** @description Whether this customer has passed identity verification. */
+                            verified: boolean;
+                            /** @description False when the customer already existed when the provider answered: provisioning is keyed on `customerRef` alone and is safe to repeat, but a repeat keeps the first details rather than updating them. */
+                            created: boolean;
+                            /** @description Present and true only when the email was already registered under a different reference, which `customerRef` now names. The caller must persist that reference: every later KYC and order under the sent one would be refused. */
+                            reusedExistingRef?: boolean;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ngn/customers/kyc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Verify a customer by NIN
+         * @description Once per person, ever: a NIN that has verified one customer cannot verify a second. The NIN is handed straight to the provider — never stored, never logged, never returned. An 11-digit shape check runs here first, so an obvious typo is refused without spending a rate-limited verification attempt.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                         * @example veil_a1b2c3d4e5f6
+                         */
+                        customerRef: string;
+                        /** @description The customer's National Identification Number: exactly 11 digits. Personal data under Nigeria's NDPA. It is handed straight to the provider and is never stored, never logged and never returned; no example value is given for it. A NIN verifies once, ever, against one customer reference. */
+                        nin: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                             * @example veil_a1b2c3d4e5f6
+                             */
+                            customerRef: string;
+                            /** @description Whether the customer is verified after this submission. */
+                            verified: boolean;
+                            /**
+                             * @description The provider's verification status word, e.g. `verified`.
+                             * @example verified
+                             */
+                            status: string;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_request, or invalid_nin_format when the NIN is not 11 digits; also mainnet_only on a testnet session) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description This NIN has already verified a customer (code: nin_already_used) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Identity verification failed (code: nin_verification_failed) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ngn/onramp/rate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Current naira rate for a coin
+         * @description Naira per one unit of `coin`. The path says onramp; the side of the provider's book depends on the coin — `xlm` from the buy side, `usdc` from the sell side, because a bill is the only thing USDC buys here. Fetch immediately before creating an order and pass that value through.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Asset to price. Required: there is no default, because a caller that forgot the coin would otherwise be handed a plausible rate in the wrong unit. `xlm` is quoted from the provider's buy side; `usdc` from the sell side, because the only thing USDC buys on these routes is a bill — see docs/ngn-rails.md. */
+                    coin: "xlm" | "usdc";
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The asset `rate` is quoted per unit of.
+                             * @example xlm
+                             * @enum {string}
+                             */
+                            coin: "xlm" | "usdc";
+                            /**
+                             * @description Naira per one unit of `coin`, not naira per dollar. Fetch it immediately before creating an order and pass that value through; never reuse one.
+                             * @example 290
+                             */
+                            rate: number;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_coin when `coin` is missing or not xlm/usdc; also mainnet_only on a testnet session) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ngn/onramp/orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create an onramp order (naira in, crypto out)
+         * @description Returns the bank account to transfer `amountNgn` into; the crypto is delivered to `walletAddress` once the deposit confirms, with nothing further to call. Not idempotent: a resubmitted request creates a second order, and the unpaid one lapses at `expiresAt`.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                         * @example veil_a1b2c3d4e5f6
+                         */
+                        customerRef: string;
+                        /** @description How much of `coin` the customer receives. Despite the name, for an `xlm` order this is an amount of XLM. A JSON number or a plain decimal string. */
+                        amountStableCoin: number | string;
+                        /** @description The Stellar address the crypto is delivered to. A classic Stellar account address (`G…`), not the smart-wallet contract (`C…`): the provider pays by classic operation, which cannot name a contract as its destination. */
+                        walletAddress: string;
+                        /**
+                         * @description Naira per one unit of the coin, as quoted by `GET /ngn/onramp/rate` immediately before ordering — not naira per dollar. An order whose rate sits more than 15% from the current quote is refused with `rate_out_of_date`; fetch the rate again rather than retrying with this one.
+                         * @example 290
+                         */
+                        rate: number;
+                        /**
+                         * @description Asset to buy. XLM only for now: the provider holds no USDC liquidity to deliver, so `usdc` is refused with `coin_not_available` rather than taking naira for an order that cannot be filled. Quoting `usdc` on the rate route still works.
+                         * @example xlm
+                         * @enum {string}
+                         */
+                        coin: "xlm";
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description Order created */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The provider's order id. Needed, with `customerRef`, to read status.
+                             * @example 00000000-0000-4000-8000-000000000000
+                             */
+                            orderId: string;
+                            /**
+                             * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                             * @example veil_a1b2c3d4e5f6
+                             */
+                            customerRef: string;
+                            /** @description The Nigerian bank account the customer pays naira into. Bank details are personal data; no example is given for it. */
+                            accountNumber: string;
+                            /**
+                             * @description The bank holding `accountNumber`.
+                             * @example Example Bank
+                             */
+                            bankName: string;
+                            /** @description The name on the bank account to pay into. Personal data; no example is given for it. */
+                            accountName: string;
+                            /**
+                             * @description Naira to transfer into the bank account.
+                             * @example 1000
+                             */
+                            amountNgn: number;
+                            /**
+                             * @description Amount of the coin delivered once the deposit confirms.
+                             * @example 3.4
+                             */
+                            amountStableCoin: number;
+                            /** @description The provider's fee, in naira. */
+                            fee: number;
+                            /**
+                             * @description ISO-8601 time after which the order is dead and the customer must start again. Show bank details with a countdown to this, never without.
+                             * @example 2026-01-01T00:00:00.000Z
+                             */
+                            expiresAt: string;
+                            /**
+                             * @description The provider's status word for the order, e.g. `initiated`.
+                             * @example initiated
+                             */
+                            status: string;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description The customer has not completed identity verification (code: customer_not_verified) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ngn/onramp/orders/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read an onramp order's status
+         * @description Both identifiers are required: `orderId` alone reads nothing, and another customer's order answers the same 404 as one that does not exist. When the provider is unreachable the last recorded status is answered instead, marked `stale: true` and without bank details.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id. */
+                    customerRef: string;
+                };
+                header?: never;
+                path: {
+                    /** @description The provider's order id, as returned when the order was created. On its own it reads nothing: `customerRef` must also match, and another customer's order answers the same 404 as one that does not exist. */
+                    orderId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK (live, or stale from our record when the provider is unreachable) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example 00000000-0000-4000-8000-000000000000 */
+                            orderId: string;
+                            /**
+                             * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                             * @example veil_a1b2c3d4e5f6
+                             */
+                            customerRef: string;
+                            /**
+                             * @description The provider's status word for the order, e.g. `initiated`, `settled`, `failed`.
+                             * @example initiated
+                             */
+                            status: string;
+                            /**
+                             * @description Amount of the coin this order delivers.
+                             * @example 3.4
+                             */
+                            amount: number;
+                            /**
+                             * @description Naira amount of the order.
+                             * @example 1000
+                             */
+                            amountNgn: number;
+                            /**
+                             * @description The bank holding the account to pay into. Live answers only: absent from a stale answer (see `stale`), which never invents bank details.
+                             * @example Example Bank
+                             */
+                            bankName?: string;
+                            /** @description The bank account to pay naira into. Bank details are personal data, so no example is given. Live answers only: absent when `stale` is true. */
+                            accountNumber?: string;
+                            /** @description The name on the bank account. Personal data, so no example is given. Live answers only: absent when `stale` is true. */
+                            accountName?: string;
+                            /**
+                             * @description The recorded provider status word. Present on a stale answer, where it equals `status`.
+                             * @example initiated
+                             */
+                            providerStatus?: string;
+                            /**
+                             * @description Present and true only when the provider was unreachable and this is our last recorded status, not a live one. A client must not present it as current.
+                             * @enum {boolean}
+                             */
+                            stale?: true;
+                            /** @description Why the answer is stale. Present only alongside `stale`. */
+                            reason?: string;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ngn/bills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create a bill order (crypto out of the wallet)
+         * @description Reserves the order and locks the rate; nothing is vended until `amountStableCoin` of `coin` arrives at the returned `wallet`. The provider settles at whatever amount actually arrives, so the deposit must be the amount quoted. Not idempotent: a resubmitted request creates a second order, and the unpaid one is never vended.
+         */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        /**
+                         * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                         * @example veil_a1b2c3d4e5f6
+                         */
+                        customerRef: string;
+                        /**
+                         * @description What is being bought.
+                         * @example airtime
+                         * @enum {string}
+                         */
+                        billCategory: "airtime" | "data" | "electricity" | "cabletv" | "betting";
+                        /**
+                         * @description The biller, e.g. the network for airtime.
+                         * @example MTN
+                         */
+                        provider: string;
+                        /** @description Who the bill is for: a phone number for airtime and data, a meter number for electricity, an account or smartcard number for the rest. Personal data: it is passed straight to the provider and stored nowhere here, and no example value is given for it. */
+                        customerId: string;
+                        /** @description What the user is buying, in naira. A JSON number or a plain decimal string. */
+                        amountNgn: number | string;
+                        /** @description What that costs in `coin` at `rate`. The deposit must be this amount: the provider settles at whatever actually arrives, so an underpayment is a smaller bill, not a failed order. A JSON number or a plain decimal string. */
+                        amountStableCoin: number | string;
+                        /**
+                         * @description Naira per one unit of the coin, as quoted by `GET /ngn/onramp/rate` immediately before ordering — not naira per dollar. An order whose rate sits more than 15% from the current quote is refused with `rate_out_of_date`; fetch the rate again rather than retrying with this one.
+                         * @example 290
+                         */
+                        rate: number;
+                        /**
+                         * @description Asset the bill is funded with, from the user's own wallet.
+                         * @example xlm
+                         * @enum {string}
+                         */
+                        coin: "xlm" | "usdc";
+                        /** @description Where the deposit is returned if the biller rejects the purchase after the user has already paid. An address the user controls — their own wallet, never ours. A classic Stellar account address (`G…`), not the smart-wallet contract (`C…`): the provider pays by classic operation, which cannot name a contract as its destination. */
+                        refundAddress: string;
+                    } & {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            responses: {
+                /** @description Order created */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /**
+                             * @description The provider's order id. Needed, with `customerRef`, to read status from `GET /ngn/bills/{orderId}`.
+                             * @example 00000000-0000-4000-8000-000000000000
+                             */
+                            id: string;
+                            /**
+                             * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                             * @example veil_a1b2c3d4e5f6
+                             */
+                            customerRef: string;
+                            /** @description The Stellar address the user sends `amountStableCoin` of the coin to. Nothing is vended until that deposit arrives; creating the order only reserves it and locks the rate. */
+                            wallet: string;
+                            /**
+                             * @description The provider's status word for the order, e.g. `initiated`.
+                             * @example initiated
+                             */
+                            status: string;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description The customer has not completed identity verification (code: customer_not_verified) */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/ngn/bills/{orderId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read a bill order's status
+         * @description Both identifiers are required: `orderId` alone reads nothing, and another customer's order answers the same 404 as one that does not exist. `status` is translated for clients, with the provider's raw word in `providerStatus`. When the provider is unreachable the last recorded status is answered instead, marked `stale: true` and without the deposit `wallet`, `description` or `created`.
+         */
+        get: {
+            parameters: {
+                query: {
+                    /** @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id. */
+                    customerRef: string;
+                };
+                header?: never;
+                path: {
+                    /** @description The provider's order id, as returned when the order was created. On its own it reads nothing: `customerRef` must also match, and another customer's order answers the same 404 as one that does not exist. */
+                    orderId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description OK (live, or stale from our record when the provider is unreachable) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @example 00000000-0000-4000-8000-000000000000 */
+                            orderId: string;
+                            /**
+                             * @description Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.
+                             * @example veil_a1b2c3d4e5f6
+                             */
+                            customerRef: string;
+                            /**
+                             * @description Client-facing status: the provider's word translated where clients need a terminal word they recognise (a provider `settled` arrives as `settled (completed)`). The raw provider word is in `providerStatus`.
+                             * @example initiated
+                             */
+                            status: string;
+                            /**
+                             * @description The provider's raw status word, before translation into `status`.
+                             * @example initiated
+                             */
+                            providerStatus?: string;
+                            /**
+                             * @description What was bought. Absent from a stale answer that never recorded it.
+                             * @example airtime
+                             */
+                            billCategory?: string;
+                            /**
+                             * @description Naira amount of the bill.
+                             * @example 1000
+                             */
+                            amountNgn: number;
+                            /**
+                             * @description Amount of the coin the bill cost.
+                             * @example 3.4
+                             */
+                            amountStableCoin: number;
+                            /** @description The deposit address the crypto was sent to. Live answers only: absent from a stale answer (see `stale`) — the address we record is the refund address, which is not sent under this name. */
+                            wallet?: string;
+                            /** @description The provider's description of the purchase. Live answers only. */
+                            description?: string;
+                            /**
+                             * @description ISO-8601 creation time. Live answers only.
+                             * @example 2026-01-01T00:00:00.000Z
+                             */
+                            created?: string;
+                            /**
+                             * @description ISO-8601 time of the last status change; on a stale answer, when our record was last updated.
+                             * @example 2026-01-01T00:00:00.000Z
+                             */
+                            updated?: string;
+                            /**
+                             * @description Present and true only when the provider was unreachable and this is our last recorded status, not a live one. A client must not present it as current.
+                             * @enum {boolean}
+                             */
+                            stale?: true;
+                            /** @description Why the answer is stale. Present only alongside `stale`. */
+                            reason?: string;
+                        };
+                    };
+                };
+                /** @description Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Not Found (code: not_found, or the provider's customer_not_found / order_not_found) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds) */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Internal Server Error (code: internal_error) */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code) */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Naira rails not configured on this deployment (code: not_configured) */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+                /** @description Provider did not respond in time (code: provider_timeout) */
+                504: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @description Prose for a person. Never branch on it — it changes when the provider rewords an error. */
+                            error: string;
+                            /**
+                             * @description Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.
+                             * @example coin_not_available
+                             */
+                            code: string;
+                            /** @description On a provider 429 only: how long the shared limit asks you to wait. */
+                            retryAfterSeconds?: number;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -555,6 +2256,8 @@ export interface paths {
                                     latestLedger: number | null;
                                     lagLedgers: number | null;
                                     running: boolean;
+                                    /** @enum {string} */
+                                    state?: "running" | "never_started" | "stalled";
                                     reason?: string;
                                 } & {
                                     [key: string]: unknown;
@@ -562,6 +2265,19 @@ export interface paths {
                             };
                             /** @enum {string} */
                             status: "healthy" | "degraded";
+                            rails: {
+                                /** @description True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works. */
+                                configured: boolean;
+                            };
+                            indexing?: {
+                                /** @enum {string} */
+                                state: "running" | "never_started" | "stalled";
+                                notRunning: {
+                                    network: string;
+                                    /** @enum {string} */
+                                    state: "never_started" | "stalled";
+                                }[];
+                            };
                             dependencies: {
                                 name: string;
                                 /** @enum {string} */
@@ -1092,7 +2808,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Export transfers to CSV */
+        /**
+         * Export transfers to CSV
+         * @description Streams up to 10,000 transfers for the address as CSV, read in batches. When more rows match than the cap, the response carries X-Truncated: true and X-Row-Limit: 10000 so the file never silently stops short.
+         */
         get: {
             parameters: {
                 query?: {
@@ -1123,6 +2842,10 @@ export interface paths {
                 /** @description CSV export */
                 200: {
                     headers: {
+                        /** @description Present as `true` only when the 10,000-row cap cut the result */
+                        "X-Truncated"?: "true";
+                        /** @description The row cap the result was cut at; present only with X-Truncated */
+                        "X-Row-Limit"?: number;
                         [name: string]: unknown;
                     };
                     content: {

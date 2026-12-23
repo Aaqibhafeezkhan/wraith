@@ -90,7 +90,7 @@ See [README.md](README.md#environment-variables) and [.env.example](.env.example
 - **Money rules.** Never use floating point for amounts. Match provider statuses exactly, never by substring (for example, `refund_pending` contains `refund`). Keep `GET /ngn/onramp/rate` open because installed mobile apps call it; only order creation is gated.
 - **Addresses and IDs.** Never shorten or invent a Stellar `G…` address, `C…` contract ID, or hash in code, tests, or docs. Copy full real values or validate with `StrKey.isValidContract` / `StrKey.isValidEd25519PublicKey`.
 - **Environment variables and Docker Compose.** Every key in `.env.example` must also be declared in `docker-compose.yml` (enforced by `src/__tests__/dockerCompose.test.ts` and `src/__tests__/envValidation.test.ts`).
-- **Additive database schema changes.** The service runs `prisma db push` on startup. Any change to `prisma/schema.prisma` must be additive (new tables or nullable/defaulted columns — never drop, rename, or narrow columns in place). `npm run build`, `npm run typecheck`, and `npm test` automatically regenerate the Prisma client when the schema changes; if you invoke `npx tsc --noEmit` directly after editing `prisma/schema.prisma`, run `npx prisma generate` first (or `npm run db:check` to verify the client is in sync).
+- **Additive database schema changes.** The service runs `prisma db push` on startup, without `--accept-data-loss`, and exits if Prisma refuses. "Additive" means a change that applies itself over existing rows: a new table, a new column that is nullable or has a default, a new index. Dropping, renaming, or narrowing a column, adding a required column with no default, or adding a unique constraint over values that already duplicate are **not** additive — merged, they make the production service refuse to start on the next deploy, repeatedly. The one exception the service makes is an added unique constraint with no other warning: it retries with consent, and the index then either builds or fails on a duplicate. The **Schema guard** workflow checks this on any PR that touches `prisma/schema.prisma`: it pushes the base schema to a scratch Postgres, seeds every table, and pushes the PR schema the way a deploy would, so a refusal fails CI with Prisma's warnings in the job summary instead of failing production. When a non-additive change is really needed, split it into additive steps across deploys: add the new table/column alongside the old one, backfill and switch reads/writes to it, and only drop the old shape in a later PR once nothing uses it and its data is no longer needed. Never widen the startup push to `--accept-data-loss` to get a change through — that consents to every destructive change in the same push, including dropping columns of payment records. `npm run build`, `npm run typecheck`, and `npm test` automatically regenerate the Prisma client when the schema changes; if you invoke `npx tsc --noEmit` directly after editing `prisma/schema.prisma`, run `npx prisma generate` first (or `npm run db:check` to verify the client is in sync).
 - **Never stop the whole service for an optional dependency.** Startup may only fail for the database (`src/validateEnv.ts`). A missing network RPC, Redis, the Discord bot, or the naira provider degrades only that feature.
 
 ## Testing
@@ -103,7 +103,24 @@ npm test
 
 # Equivalent explicit command
 npx jest --runInBand
+
+# Full suite with coverage, plus the coverage ratchet described below
+npm run test:coverage
 ```
+
+Coverage has two floors. Jest enforces the global `coverageThreshold` in
+`package.json` plus stricter per-path thresholds for the directories and
+files that carry money, webhooks, and jobs (`src/linq/`, `src/api/ngn.ts`,
+`src/api/offramp.ts`, `src/api/linqWebhook.ts`, `src/api/webhooks.ts`,
+`src/workers/`, `src/jobs/`). On top of those integer thresholds,
+`scripts/check-coverage-ratchet.js` compares the exact percentages from the
+coverage summary against the committed baseline in
+`scripts/coverage-baseline.json` and fails if any protected path drops on any
+metric. The baseline only ever moves up: after improving coverage on a
+protected path, run `npm run coverage:ratchet:update` and commit the raised
+baseline — never edit its numbers down. Paths outside the protected list are
+governed by the global threshold alone, so unrelated changes are not held to
+the money-path floor.
 
 Integration tests run against `docker-compose.test.yml` using Vitest:
 

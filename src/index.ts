@@ -10,8 +10,10 @@ import { attachGraphQLSubscriptions, SUBSCRIPTIONS_PATH } from "./graphql/subscr
 import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
+import { startStuckOrdersGaugeJob } from "./jobs/stuckOrdersGauge";
 import { startPruneJob, type PruneJobHandle } from "./jobs/prune";
 import { startDiscordRolesJob } from "./discord/sync";
+import { logTelegramAlertStartup } from "./linq/telegramAlert";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks, unrecognisedNetworkEntries } from "./network";
 import { ExpoClient } from "./push/expoClient";
@@ -44,6 +46,7 @@ async function main() {
   validateEnv();
 
   const bootId = randomUUID();
+  logTelegramAlertStartup();
 
   // A typo in NETWORKS (`testnet,mainet`) must not pass silently: the valid
   // networks still run, but the operator is told once, here at start-up,
@@ -291,6 +294,7 @@ async function main() {
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
   let stopOhlcRefreshWorker: (() => void) | undefined;
+  let stopStuckOrdersGauge: (() => void) | undefined;
   let stopWebhookWorker: (() => void) | undefined;
   // Declared before the shutdown handler, not where it is started further
   // down: a signal that arrives in between would otherwise hit a variable that
@@ -301,6 +305,7 @@ async function main() {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
     stopWebhookWorker?.();
     stopOhlcRefreshWorker?.();
+    stopStuckOrdersGauge?.();
     pushScheduler?.stop();
     pruneJob?.stop();
     await prisma.$disconnect();
@@ -358,6 +363,9 @@ async function main() {
 
   // The webhook is the fast path; this catches orders whose event never arrived.
   startOrderReconciliationJob();
+
+  // Periodic gauge of non-terminal orders by rail and age bucket (#274).
+  stopStuckOrdersGauge = startStuckOrdersGaugeJob()?.stop;
 
   // Retention pruning (#373), on its own timer and deliberately outside the
   // SKIP_INDEXER branch below: every enabled network is pruned whether or

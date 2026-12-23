@@ -22,15 +22,43 @@ const withDisplay = <T extends { amount: string; contractId?: string; displayAmo
 
 /**
  * Escape a value for CSV output.
- * If the value contains comma, quote, or newline, wrap in quotes and escape inner quotes.
+ * If the value contains comma, quote, or a line break (LF or CR), wrap in
+ * quotes and escape inner quotes. A bare CR is a row terminator to some
+ * parsers, so it needs quoting exactly as LF does (#398).
  */
 function escapeCSVValue(value: unknown): string {
   if (value === null || value === undefined) return "";
   const str = String(value);
-  if (str.includes(",") || str.includes('"') || str.includes("\n")) {
+  if (str.includes(",") || str.includes('"') || str.includes("\n") || str.includes("\r")) {
     return `"${str.replace(/"/g, '""')}"`;
   }
   return str;
+}
+
+/** Hard cap on rows in one per-address CSV export (#398). */
+const EXPORT_ROW_LIMIT = 10_000;
+
+/**
+ * Rows per page while exporting. `queryAllTransfers` caps every call at 200
+ * (the JSON list routes rely on that), so the export pages through with the
+ * cursor instead of asking for 10,000 and silently receiving 200.
+ */
+const EXPORT_PAGE_SIZE = 200;
+
+/** Write one chunk, waiting for drain so a slow client cannot buffer the file. */
+async function writeChunk(res: Response, chunk: string): Promise<void> {
+  if (res.destroyed) return;
+  if (!res.write(chunk)) {
+    await new Promise<void>((resolve) => {
+      const done = () => {
+        res.off("drain", done);
+        res.off("close", done);
+        resolve();
+      };
+      res.once("drain", done);
+      res.once("close", done);
+    });
+  }
 }
 
 /**
@@ -307,57 +335,94 @@ export function createTransfersRouter(): Router {
           token?: string;
         };
 
-        // Always fetch with offset=0 and enforce a 10,000 row limit for CSV export
         const network = requestNetwork(req);
-        const result = await queryAllTransfers({
-          network,
-          tokenDecimals: getCachedTokenDecimals,
-          address,
-          contractId,
-          token,
-          fromLedger,
-          toLedger,
-          fromDate,
-          toDate,
-          eventTypes: eventType as string[] | undefined,
-          limit: 10000,
-          offset: 0,
-        });
+        const queryPage = (cursor: string | undefined, limit: number, offset: number) =>
+          queryAllTransfers({
+            network,
+            tokenDecimals: getCachedTokenDecimals,
+            address,
+            contractId,
+            token,
+            fromLedger,
+            toLedger,
+            fromDate,
+            toDate,
+            eventTypes: eventType as string[] | undefined,
+            limit,
+            offset,
+            ...(cursor ? { cursor } : {}),
+          });
 
-        const csvLines: string[] = [];
-        csvLines.push(formatCSVRow(["date", "type", "from", "to", "amount", "token", "ledger"]));
-
-        for (const transfer of result.transfers) {
-          const t = transfer as Record<string, unknown>;
-          const displayAmount = toDisplayAmount(
-            String(t.amount ?? "0"),
-            typeof t.contractId === "string"
-              ? getCachedTokenDecimals(t.contractId, network)
-              : undefined,
-          );
-          const closedAt = t.ledgerClosedAt instanceof Date
-            ? t.ledgerClosedAt
-            : new Date(String(t.ledgerClosedAt ?? 0));
-          csvLines.push(
-            formatCSVRow([
-              closedAt.toISOString(),
-              t.eventType,
-              t.fromAddress || "",
-              t.toAddress || "",
-              displayAmount,
-              t.contractId,
-              t.ledger,
-            ])
-          );
-        }
-
-        const csvContent = csvLines.join("\n");
+        // Is there a row past the cap? Asked before any byte is written,
+        // because that is the only time the answer can still go in a header
+        // — the same reason `hasRowsBeyond` exists in src/routes/exports.ts.
+        // One row at offset EXPORT_ROW_LIMIT is the cheapest form of the
+        // question; the pages below are then read by cursor.
+        const beyond = await queryPage(undefined, 1, EXPORT_ROW_LIMIT);
+        const truncated = beyond.transfers.length > 0;
 
         res.setHeader("Content-Type", "text/csv");
         res.setHeader("Content-Disposition", `attachment; filename="transfers-${address}.csv"`);
-        res.send(csvContent);
+        if (truncated) {
+          res.setHeader("X-Truncated", "true");
+          res.setHeader("X-Row-Limit", String(EXPORT_ROW_LIMIT));
+        }
+
+        // Streamed batch by batch: the whole file is never held in one
+        // array or one string, however many rows the cap allows.
+        await writeChunk(res, formatCSVRow(["date", "type", "from", "to", "amount", "token", "ledger"]));
+
+        let written = 0;
+        let cursor: string | undefined = undefined;
+        while (written < EXPORT_ROW_LIMIT && !res.destroyed) {
+          const page = await queryPage(
+            cursor,
+            Math.min(EXPORT_PAGE_SIZE, EXPORT_ROW_LIMIT - written),
+            0,
+          );
+          if (page.transfers.length === 0) break;
+
+          const lines: string[] = [];
+          for (const transfer of page.transfers) {
+            const t = transfer as Record<string, unknown>;
+            const displayAmount = toDisplayAmount(
+              String(t.amount ?? "0"),
+              typeof t.contractId === "string"
+                ? getCachedTokenDecimals(t.contractId, network)
+                : undefined,
+            );
+            const closedAt = t.ledgerClosedAt instanceof Date
+              ? t.ledgerClosedAt
+              : new Date(String(t.ledgerClosedAt ?? 0));
+            lines.push(
+              formatCSVRow([
+                closedAt.toISOString(),
+                t.eventType,
+                t.fromAddress || "",
+                t.toAddress || "",
+                displayAmount,
+                t.contractId,
+                t.ledger,
+              ]),
+            );
+          }
+          await writeChunk(res, `\n${lines.join("\n")}`);
+          written += page.transfers.length;
+
+          if (!page.hasMore || !page.nextCursor) break;
+          cursor = page.nextCursor;
+        }
+
+        res.end();
       } catch (err) {
-        next(err);
+        // Headers and part of the file are already sent. Break the connection,
+        // so the client sees a failed download and not a shorter file that
+        // looks complete.
+        if (res.headersSent) {
+          res.destroy();
+        } else {
+          next(err);
+        }
       }
     }
   );

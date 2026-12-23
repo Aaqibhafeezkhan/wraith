@@ -228,6 +228,82 @@ export const providerRateLimitWaitSeconds = new Histogram({
 });
 
 /**
+ * XLM price fetches from Horizon, by outcome (#421).
+ *
+ * Every XLM quote and order depends on `usdPerCoin` in src/linq/coinPrice.ts,
+ * but that call does not go through `linqCall`, so the provider metrics above
+ * never saw it: Horizon could rate-limit this server, every XLM naira feature
+ * would stop, and the provider dashboards would look healthy. These two
+ * metrics are that call's own signal.
+ *
+ * `outcome` is the whole label set, from a fixed vocabulary:
+ *
+ *  - `success`     — a usable mid price came back
+ *  - `http_error`  — Horizon answered with a non-2xx status
+ *  - `timeout`     — our own 8s abort fired
+ *  - `unreachable` — no answer at all (DNS, connection, TLS, …)
+ *  - `bad_book`    — an answer we cannot price from: non-JSON, an empty or
+ *                    one-sided book, a crossed book, a non-numeric price
+ *  - `out_of_band` — a well-formed mid outside the sanity band
+ *
+ * Never a URL and never a price in a label: the URL is unbounded-ish and the
+ * price is a datum, and either would grow /metrics exactly when failures pile
+ * up. Counted once per fetch, not once per caller — concurrent callers share
+ * one in-flight fetch, and a cached price is not a fetch.
+ */
+export const XLM_PRICE_FETCH_OUTCOMES = [
+  "success",
+  "http_error",
+  "timeout",
+  "unreachable",
+  "bad_book",
+  "out_of_band",
+] as const;
+export type XlmPriceFetchOutcome = (typeof XLM_PRICE_FETCH_OUTCOMES)[number];
+
+export const xlmPriceFetchesTotal = new Counter({
+  name: "xlm_price_fetches_total",
+  help: "XLM price fetches from Horizon, by outcome",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+/**
+ * Time spent fetching the XLM price, failures included.
+ *
+ * Same buckets as the HTTP/provider histograms so the three overlay: the 8s
+ * fetch timeout lands in a finite bucket, and a Horizon that is getting slow
+ * is visible before it starts timing out.
+ */
+export const xlmPriceFetchDurationSeconds = new Histogram({
+  name: "xlm_price_fetch_duration_seconds",
+  help: "Time spent fetching the XLM price from Horizon, by outcome",
+  labelNames: ["outcome"] as const,
+  buckets: LATENCY_BUCKETS_SECONDS,
+  registers: [registry],
+});
+
+/** True when `value` is one of {@link XLM_PRICE_FETCH_OUTCOMES}. */
+export function isXlmPriceFetchOutcome(value: unknown): value is XlmPriceFetchOutcome {
+  return (
+    typeof value === "string" &&
+    (XLM_PRICE_FETCH_OUTCOMES as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Record one XLM price fetch under a fixed outcome word.
+ *
+ * Re-checks the outcome at runtime so a cast or an untyped caller can never
+ * add a seventh label value.
+ */
+export function recordXlmPriceFetch(outcome: XlmPriceFetchOutcome, durationSeconds: number): void {
+  if (!isXlmPriceFetchOutcome(outcome)) return;
+  xlmPriceFetchesTotal.inc({ outcome });
+  xlmPriceFetchDurationSeconds.observe({ outcome }, Math.max(0, durationSeconds));
+}
+
+/**
  * Ledgers the indexer has advanced through, per network.
  *
  * The rate of this is the alert that matters: a flat
@@ -406,7 +482,12 @@ export function recordSubscriptionEventDropped(channel: SubscriptionChannel): vo
 }
 
 /** The money-moving rails, as a finite label set. */
-export type OrderRail = "offramp" | "onramp" | "bills";
+export const ORDER_RAILS = ["offramp", "onramp", "bills"] as const;
+export type OrderRail = (typeof ORDER_RAILS)[number];
+
+/** Fixed age buckets for non-terminal orders, as a finite label set. */
+export const ORDER_AGE_BUCKETS = ["lt_1h", "lt_24h", "gte_24h"] as const;
+export type OrderAgeBucket = (typeof ORDER_AGE_BUCKETS)[number];
 
 /** Terminal endings the provider uses, normalised to one word each. */
 export type OrderTerminalStatus =
@@ -497,6 +578,92 @@ export function recordOrderTerminal(rail: OrderRail, status: string): void {
 }
 
 /**
+ * Orders currently in a non-terminal state, by rail and age bucket.
+ *
+ * Refreshed on a timer (src/jobs/stuckOrdersGauge.ts) rather than per scrape
+ * so `GET /metrics` never queries the database. Labels are drawn from two
+ * fixed, small sets — {@link ORDER_RAILS} and {@link ORDER_AGE_BUCKETS} — so
+ * cardinality is bounded at 9 series regardless of order volume.
+ */
+export const ordersNonTerminal = new Gauge({
+  name: "orders_non_terminal",
+  help: "Orders currently in a non-terminal state, by rail and age bucket",
+  labelNames: ["rail", "age_bucket"] as const,
+  registers: [registry],
+});
+
+/**
+ * Update every `(rail, age_bucket)` series of {@link ordersNonTerminal}.
+ *
+ * Always writes all 9 combinations so a bucket whose last stuck order just
+ * settled drops back to zero instead of retaining a stale non-zero value.
+ */
+export function setOrdersNonTerminal(
+  counts: Record<OrderRail, Record<OrderAgeBucket, number>>,
+): void {
+  for (const rail of ORDER_RAILS) {
+    for (const age_bucket of ORDER_AGE_BUCKETS) {
+      ordersNonTerminal.set({ rail, age_bucket }, counts[rail]?.[age_bucket] ?? 0);
+    }
+  }
+}
+
+/**
+ * The provider's documented KYC failure codes (#272), as enumerated in
+ * `fixtures/linq/kyc-errors.json`. This list is the whole label vocabulary:
+ * a code the provider has not documented must never become a label verbatim,
+ * or a provider that starts minting codes (or echoing request data in one)
+ * grows `/metrics` without bound.
+ */
+export const KYC_DOCUMENTED_CODES = [
+  "invalid_nin_format",
+  "nin_already_used",
+  "nin_verification_failed",
+  "kyc_provider_error",
+  "kyc_internal_error",
+] as const;
+
+export type KycDocumentedCode = (typeof KYC_DOCUMENTED_CODES)[number];
+
+/** Bucket any provider code into the documented set, or `other`. */
+export function kycCodeLabel(code: string | null | undefined): KycDocumentedCode | "other" {
+  return (KYC_DOCUMENTED_CODES as readonly string[]).includes(code ?? "")
+    ? (code as KycDocumentedCode)
+    : "other";
+}
+
+/**
+ * KYC submissions by final result (#272).
+ *
+ * The fixtures pin every documented failure code, but nothing counted which
+ * ones actually happen, so a verification rail failing for everyone looked
+ * like nobody signing up. `outcome` is success/failure; `code` is the
+ * documented provider code on failure, `other` for an undocumented or absent
+ * code, and `none` on success. Nothing else is labelled — never the NIN
+ * (personal data under the NDPA), the customer reference, or the provider's
+ * prose message.
+ */
+export const kycAttemptsTotal = new Counter({
+  name: "kyc_attempts_total",
+  help: "KYC submissions by outcome and documented provider error code (other = undocumented or absent, none = success)",
+  labelNames: ["outcome", "code"] as const,
+  registers: [registry],
+});
+
+/** Record one KYC submission that verified. */
+export function recordKycSuccess(): void {
+  kycAttemptsTotal.inc({ outcome: "success", code: "none" });
+}
+
+/**
+ * Record one KYC submission that failed. `code` is the provider's code as
+ * received; it is bucketed here so no caller can widen the label set.
+ */
+export function recordKycFailure(code: string | null | undefined): void {
+  kycAttemptsTotal.inc({ outcome: "failure", code: kycCodeLabel(code) });
+}
+
+/**
  * Money-affecting failures: failed orders, rejected payouts, and webhook
  * events reconciliation gave up on.
  *
@@ -515,6 +682,41 @@ export const moneyFailuresTotal = new Counter({
   labelNames: ["network", "rail", "kind"] as const,
   registers: [registry],
 });
+
+/**
+ * Telegram alerts attempted for money failures.
+ *
+ * The outcome label is bounded to sent, failed, or disabled; chat IDs and
+ * incident identifiers are never metric labels.
+ */
+export const telegramAlertsTotal = new Counter({
+  name: "telegram_alerts_total",
+  help: "Telegram alerts attempted for money failures",
+  labelNames: ["outcome"] as const,
+  registers: [registry],
+});
+
+export type IndexerNetworkState = "running" | "never_started" | "stalled";
+export const INDEXER_NETWORK_STATES: IndexerNetworkState[] = ["running", "never_started", "stalled"];
+
+/**
+ * Enabled-network indexing state (#278): exactly one state is 1 per network.
+ * Labels are bounded — network (testnet/mainnet) and the three state words.
+ * Alert on never_started/stalled == 1; the reason text stays in /status,
+ * never in a label.
+ */
+export const indexerNetworkState = new Gauge({
+  name: "indexer_network_state",
+  help: "Indexer state per enabled network (1 for the current state): running, never_started, or stalled",
+  labelNames: ["network", "state"] as const,
+  registers: [registry],
+});
+
+export function setIndexerNetworkState(network: Network, state: IndexerNetworkState): void {
+  for (const s of INDEXER_NETWORK_STATES) {
+    indexerNetworkState.set({ network, state: s }, s === state ? 1 : 0);
+  }
+}
 
 /**
  * The highest ledger the indexer has committed, per network.

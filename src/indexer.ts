@@ -12,7 +12,9 @@ import {
   lastIndexedLedger,
   ledgersGapTotal,
   recordActiveSource,
+  setIndexerNetworkState,
   type IndexerActiveSource,
+  type IndexerNetworkState,
 } from "./metrics";
 import { parseContractIdList } from "./utils/contractIds";
 import { logger } from "./logger";
@@ -300,6 +302,8 @@ export type LoopState = {
   allContractIds: string[];
   sourceSwitcher: SourceSwitcher;
   startedAt: number;
+  /** Last successful poll/tip check; distinguishes stalled from never-started (#278). */
+  lastProgressAt: number;
   totalIndexed: number;
   /**
    * Contracts established as liquidity pools on this network.
@@ -373,6 +377,7 @@ export function createLoopState(network: Network): LoopState {
       onActiveSourceChange: (source) => recordActiveSource(network, source as IndexerActiveSource),
     }),
     startedAt: Date.now(),
+    lastProgressAt: Date.now(),
     totalIndexed: 0,
     tombstoneCycleCount: 0,
     knownLpPools: new Set(lpPoolContractIds),
@@ -438,6 +443,31 @@ export function getUnstartedNetworks(): Record<string, string> {
 
 export function setIndexerUnstarted(network: Network, reason: string): void {
   unstartedNetworks.set(network, reason);
+  setIndexerNetworkState(network, "never_started");
+}
+
+/** No successful poll for this long = stalled (started, then stopped advancing). */
+export const INDEXER_STALLED_AFTER_MS = Math.max(5 * 60_000, POLL_INTERVAL_MS * 10);
+
+/**
+ * Enabled-network state (#278): never_started (enabled but planNetworks
+ * skipped it — different fix: configure it) vs stalled (loop exists but has
+ * made no progress) vs running. Syncs the gauge so /metrics and /status agree.
+ */
+export function getIndexerNetworkState(network: Network, now = Date.now()): IndexerNetworkState {
+  const loop = loops.get(network);
+  const state: IndexerNetworkState = !loop
+    ? "never_started"
+    : now - loop.lastProgressAt > INDEXER_STALLED_AFTER_MS
+      ? "stalled"
+      : "running";
+  setIndexerNetworkState(network, state);
+  return state;
+}
+
+/** Refresh every enabled network's gauge (called before a metrics scrape). */
+export function refreshIndexerNetworkStates(networks: Network[] = enabledNetworks()): void {
+  for (const net of networks) getIndexerNetworkState(net);
 }
 
 /**
@@ -526,6 +556,8 @@ export function _createLoopForTesting(
     );
   }
   loops.set(network, loop);
+  unstartedNetworks.delete(network);
+  setIndexerNetworkState(network, "running");
   return loop;
 }
 
@@ -728,8 +760,12 @@ export async function startIndexer(network?: Network): Promise<void> {
   // Fail fast if RPC is not configured — surfaces env errors before any DB work
   validateNetworkConfig([net]);
 
+  const previous = loops.get(net);
   const loop = createLoopState(net);
+  if (previous) loop.lastProgressAt = previous.lastProgressAt; // a restart is not progress
   loops.set(net, loop);
+  unstartedNetworks.delete(net);
+  getIndexerNetworkState(net);
 
   // Warm the token metadata cache from the database so the first batch does
   // not pay an RPC round-trip per contract it has already seen before.
@@ -820,12 +856,14 @@ export async function startIndexer(network?: Network): Promise<void> {
       const target = tip - TIP_LAG;
 
       if (currentLedger >= target) {
+        loop.lastProgressAt = Date.now();
         // We're caught up — wait one poll interval
         await sleep(POLL_INTERVAL_MS);
         continue;
       }
 
       currentLedger = await ingestWindow(loop, currentLedger, target);
+      loop.lastProgressAt = Date.now();
 
       await maybeTombstoneExpiredContracts(loop, currentLedger);
     } catch (err) {

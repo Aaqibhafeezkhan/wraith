@@ -63,7 +63,22 @@ export function recordDependencyOutcome(
   });
 }
 
+/**
+ * Whether the naira rails are configured on this deployment (#283).
+ *
+ * Configuration only: the same presence check the rail routers gate on
+ * (`LINQ_API_KEY` set and non-blank), read from the environment. It never
+ * calls the provider — `/status` must not spend the shared rate limit — and
+ * it says nothing about whether the key works, which is what the observed
+ * outcomes below are for. The two are independent: a deployment can be
+ * configured and failing, or unconfigured with a perfectly healthy indexer.
+ */
+export function railsConfigured(env: NodeJS.ProcessEnv = process.env): boolean {
+  return Boolean(env.LINQ_API_KEY?.trim());
+}
+
 export function getDependencyStatus(now: number = Date.now()): {
+  railsConfigured: boolean;
   railsUsable: boolean;
   dependencies: Record<string, DependencyOutcome>;
   boundMs: number;
@@ -81,7 +96,12 @@ export function getDependencyStatus(now: number = Date.now()): {
   // Nothing recent to go on means usable: the rails are not known to be broken,
   // and a fresh process has made no calls yet. A recent observed failure is what
   // flips it.
-  return { railsUsable: !sawUnavailable, dependencies, boundMs: dependencyStatusBoundMs };
+  return {
+    railsConfigured: railsConfigured(),
+    railsUsable: !sawUnavailable,
+    dependencies,
+    boundMs: dependencyStatusBoundMs,
+  };
 }
 
 /** Test seam. */

@@ -62,6 +62,20 @@ import {
   ngnCustomerStatusResponseSchema,
   ngnDataBundlesQuerySchema,
   ngnDataBundlesResponseSchema,
+  ngnProvisionCustomerBodySchema,
+  ngnProvisionCustomerResponseSchema,
+  ngnCustomerKycBodySchema,
+  ngnCustomerKycResponseSchema,
+  ngnOnrampRateQuerySchema,
+  ngnOnrampRateResponseSchema,
+  ngnOnrampOrderBodySchema,
+  ngnOnrampOrderResponseSchema,
+  ngnOrderParamsSchema,
+  ngnOrderStatusQuerySchema,
+  ngnOnrampOrderStatusResponseSchema,
+  ngnBillBodySchema,
+  ngnBillOrderResponseSchema,
+  ngnBillStatusResponseSchema,
   feeReportQuerySchema,
   feeReportResponseSchema,
   feesQuerySchema,
@@ -85,6 +99,23 @@ const commonErrorResponses = {
   400: { description: "Bad Request", content: { "application/json": { schema: errorResponseSchema } } },
   404: { description: "Not Found", content: { "application/json": { schema: errorResponseSchema } } },
   500: { description: "Internal Server Error", content: { "application/json": { schema: errorResponseSchema } } },
+};
+
+/**
+ * Every failure on the naira rails answers the one rail error shape (#287):
+ * `{ error, code }`, with `code` always present. A provider 4xx keeps its
+ * status and code verbatim, a provider 5xx is answered as 502, and a
+ * timeout as 504 — so the set below is what any `/ngn` route can answer,
+ * with route-specific codes named on the route itself.
+ */
+const ngnErrorResponses = {
+  400: { description: "Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  404: { description: "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  429: { description: "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  500: { description: "Internal Server Error (code: internal_error)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  502: { description: "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  503: { description: "Naira rails not configured on this deployment (code: not_configured)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  504: { description: "Provider did not respond in time (code: provider_timeout)", content: { "application/json": { schema: railErrorResponseSchema } } },
 };
 
 const transferQueryOnlySchema = transferQuerySchema.omit({ address: true });
@@ -115,6 +146,23 @@ registry.registerPath({
     200: { description: "OK", content: { "application/json": { schema: readyzResponseSchema } } },
     503: { description: "Service Unavailable", content: { "application/json": { schema: readyzResponseSchema } } },
     ...commonErrorResponses,
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/ngn/availability",
+  summary: "Are the naira rails enabled on this deployment and network",
+  description:
+    "Answers the availability gate for the `/ngn` surface without calling the provider or spending the shared rate allowance. Matches `GET /offramp/availability`.",
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: offrampAvailabilityResponseSchema } },
+    },
+    400: { description: "Bad Request (invalid_network / network_not_enabled / mainnet_only)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    500: { description: "Internal Server Error (code: internal_error)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    503: { description: "Naira rails not configured on this deployment", content: { "application/json": { schema: railErrorResponseSchema } } },
   },
 });
 
@@ -159,6 +207,162 @@ registry.registerPath({
       description: "OK",
       content: { "application/json": { schema: ngnDataBundlesResponseSchema } },
     },
+  },
+});
+
+// The seven naira-rail routes (#291). Mainnet only, like the handlers: the
+// provider has no sandbox, so every one of these moves real money or real
+// personal data, and a testnet session is refused with `mainnet_only`.
+registry.registerPath({
+  method: "post",
+  path: "/ngn/customers",
+  summary: "Provision a naira-rail customer",
+  description:
+    "One-time per person, not per order. Safe to call again with the same " +
+    "`customerRef`: the existing customer comes back with `created: false`, " +
+    "unchanged — a repeat with different details keeps the first ones. " +
+    "Persist the returned `customerRef`; when the email already belongs to " +
+    "another reference, that reference is returned with " +
+    "`reusedExistingRef: true` and is the one every later call must use.",
+  request: {
+    body: { content: { "application/json": { schema: ngnProvisionCustomerBodySchema } } },
+  },
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: ngnProvisionCustomerResponseSchema } },
+    },
+    ...ngnErrorResponses,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/ngn/customers/kyc",
+  summary: "Verify a customer by NIN",
+  description:
+    "Once per person, ever: a NIN that has verified one customer cannot " +
+    "verify a second. The NIN is handed straight to the provider — never " +
+    "stored, never logged, never returned. An 11-digit shape check runs " +
+    "here first, so an obvious typo is refused without spending a " +
+    "rate-limited verification attempt.",
+  request: {
+    body: { content: { "application/json": { schema: ngnCustomerKycBodySchema } } },
+  },
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: ngnCustomerKycResponseSchema } },
+    },
+    ...ngnErrorResponses,
+    400: { description: "Bad Request (invalid_request, or invalid_nin_format when the NIN is not 11 digits; also mainnet_only on a testnet session)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    409: { description: "This NIN has already verified a customer (code: nin_already_used)", content: { "application/json": { schema: railErrorResponseSchema } } },
+    422: { description: "Identity verification failed (code: nin_verification_failed)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/ngn/onramp/rate",
+  summary: "Current naira rate for a coin",
+  description:
+    "Naira per one unit of `coin`. The path says onramp; the side of the " +
+    "provider's book depends on the coin — `xlm` from the buy side, `usdc` " +
+    "from the sell side, because a bill is the only thing USDC buys here. " +
+    "Fetch immediately before creating an order and pass that value through.",
+  request: { query: ngnOnrampRateQuerySchema },
+  responses: {
+    200: {
+      description: "OK",
+      content: { "application/json": { schema: ngnOnrampRateResponseSchema } },
+    },
+    ...ngnErrorResponses,
+    400: { description: "Bad Request (invalid_coin when `coin` is missing or not xlm/usdc; also mainnet_only on a testnet session)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/ngn/onramp/orders",
+  summary: "Create an onramp order (naira in, crypto out)",
+  description:
+    "Returns the bank account to transfer `amountNgn` into; the crypto is " +
+    "delivered to `walletAddress` once the deposit confirms, with nothing " +
+    "further to call. Not idempotent: a resubmitted request creates a " +
+    "second order, and the unpaid one lapses at `expiresAt`.",
+  request: {
+    body: { content: { "application/json": { schema: ngnOnrampOrderBodySchema } } },
+  },
+  responses: {
+    200: {
+      description: "Order created",
+      content: { "application/json": { schema: ngnOnrampOrderResponseSchema } },
+    },
+    ...ngnErrorResponses,
+    422: { description: "The customer has not completed identity verification (code: customer_not_verified)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/ngn/onramp/orders/{orderId}",
+  summary: "Read an onramp order's status",
+  description:
+    "Both identifiers are required: `orderId` alone reads nothing, and " +
+    "another customer's order answers the same 404 as one that does not " +
+    "exist. When the provider is unreachable the last recorded status is " +
+    "answered instead, marked `stale: true` and without bank details.",
+  request: { params: ngnOrderParamsSchema, query: ngnOrderStatusQuerySchema },
+  responses: {
+    200: {
+      description: "OK (live, or stale from our record when the provider is unreachable)",
+      content: { "application/json": { schema: ngnOnrampOrderStatusResponseSchema } },
+    },
+    ...ngnErrorResponses,
+  },
+});
+
+registry.registerPath({
+  method: "post",
+  path: "/ngn/bills",
+  summary: "Create a bill order (crypto out of the wallet)",
+  description:
+    "Reserves the order and locks the rate; nothing is vended until " +
+    "`amountStableCoin` of `coin` arrives at the returned `wallet`. The " +
+    "provider settles at whatever amount actually arrives, so the deposit " +
+    "must be the amount quoted. Not idempotent: a resubmitted request " +
+    "creates a second order, and the unpaid one is never vended.",
+  request: {
+    body: { content: { "application/json": { schema: ngnBillBodySchema } } },
+  },
+  responses: {
+    200: {
+      description: "Order created",
+      content: { "application/json": { schema: ngnBillOrderResponseSchema } },
+    },
+    ...ngnErrorResponses,
+    422: { description: "The customer has not completed identity verification (code: customer_not_verified)", content: { "application/json": { schema: railErrorResponseSchema } } },
+  },
+});
+
+registry.registerPath({
+  method: "get",
+  path: "/ngn/bills/{orderId}",
+  summary: "Read a bill order's status",
+  description:
+    "Both identifiers are required: `orderId` alone reads nothing, and " +
+    "another customer's order answers the same 404 as one that does not " +
+    "exist. `status` is translated for clients, with the provider's raw " +
+    "word in `providerStatus`. When the provider is unreachable the last " +
+    "recorded status is answered instead, marked `stale: true` and without " +
+    "the deposit `wallet`, `description` or `created`.",
+  request: { params: ngnOrderParamsSchema, query: ngnOrderStatusQuerySchema },
+  responses: {
+    200: {
+      description: "OK (live, or stale from our record when the provider is unreachable)",
+      content: { "application/json": { schema: ngnBillStatusResponseSchema } },
+    },
+    ...ngnErrorResponses,
   },
 });
 
@@ -227,6 +431,10 @@ registry.registerPath({
   method: "get",
   path: "/transfers/address/{address}/export.csv",
   summary: "Export transfers to CSV",
+  description:
+    "Streams up to 10,000 transfers for the address as CSV, read in batches. " +
+    "When more rows match than the cap, the response carries X-Truncated: true " +
+    "and X-Row-Limit: 10000 so the file never silently stops short.",
   request: {
     params: addressPathSchema,
     query: transferQueryOnlySchema.omit({ limit: true, offset: true, cursor: true, $filter: true, $select: true }),
@@ -234,6 +442,16 @@ registry.registerPath({
   responses: {
     200: {
       description: "CSV export",
+      headers: {
+        "X-Truncated": {
+          description: "Present as `true` only when the 10,000-row cap cut the result",
+          schema: { type: "string", enum: ["true"] },
+        },
+        "X-Row-Limit": {
+          description: "The row cap the result was cut at; present only with X-Truncated",
+          schema: { type: "integer", example: 10000 },
+        },
+      },
       content: {
         "text/csv": {
           schema: { type: "string", format: "binary" },

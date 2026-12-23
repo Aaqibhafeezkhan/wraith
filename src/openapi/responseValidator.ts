@@ -18,18 +18,15 @@ type SchemaObject = {
 };
 
 /**
- * Routes registered on the app that are not yet in `openapi.json` (#291),
- * kept in lockstep with `KNOWN_UNDOCUMENTED` in `openapiCoverage.test.ts`.
+ * Routes registered on the app that are not yet in `openapi.json`, kept in
+ * lockstep with `KNOWN_UNDOCUMENTED` in `openapiCoverage.test.ts`.
+ *
+ * Empty since #291 documented the seven NGN-rail routes that used to be
+ * listed here, so every route's responses are now validated. The set and
+ * the skip below stay so a future undocumented route is added by name in
+ * both places, in a diff a reviewer can see, rather than silently.
  */
-export const KNOWN_UNDOCUMENTED_ROUTES = new Set<string>([
-  "get /ngn/bills/{orderid}",
-  "get /ngn/onramp/orders/{orderid}",
-  "get /ngn/onramp/rate",
-  "post /ngn/bills",
-  "post /ngn/customers",
-  "post /ngn/customers/kyc",
-  "post /ngn/onramp/orders",
-]);
+export const KNOWN_UNDOCUMENTED_ROUTES = new Set<string>([]);
 
 let cachedSpec: OpenApiDocument | null = null;
 

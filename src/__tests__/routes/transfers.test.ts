@@ -838,24 +838,75 @@ describe("Transfer route handlers", () => {
       );
     });
 
-    it("enforces a 10,000 row cap for export", async () => {
-      mockQueryAllTransfers.mockResolvedValue({ total: 50000, transfers: [], hasMore: false, nextCursor: null });
+    // #398: queryAllTransfers caps every call at 200, so the export must
+    // page through with the cursor. The mock behaves like the real query:
+    // at most `limit` rows per call, `nextCursor` while more remain. The
+    // old test only checked the route *asked* for 10,000, which is how a
+    // 200-row export passed as a 10,000-row one.
+    function mockPagedTransfers(total: number) {
+      const all = Array.from({ length: total }, (_, i) => ({
+        ...makeTransfer({
+          id: i + 1,
+          fromAddress: BOB,
+          toAddress: ALICE,
+          contractId: CONTRACT_A,
+          amount: "10000000",
+          ledger: 1001 + i,
+          eventType: "transfer",
+        }),
+        direction: "incoming" as const,
+      }));
+      mockQueryAllTransfers.mockImplementation(async (params) => {
+        const start = params.cursor ? Number(params.cursor) : (params.offset ?? 0);
+        const limit = params.limit ?? 50;
+        const transfers = all.slice(start, start + limit);
+        const hasMore = start + transfers.length < all.length;
+        return {
+          transfers,
+          hasMore,
+          nextCursor: hasMore ? String(start + transfers.length) : null,
+        };
+      });
+      return all;
+    }
 
-      await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+    it("exports all 500 rows for an address with 500 transfers, in pages", async () => {
+      mockPagedTransfers(500);
 
-      expect(mockQueryAllTransfers).toHaveBeenCalledWith(
-        expect.objectContaining({ limit: 10000, offset: 0 })
-      );
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      const lines = res.text.split("\n");
+      expect(lines).toHaveLength(501);
+      expect(lines[1]).toContain(",1001");
+      expect(lines[500]).toContain(",1500");
+      expect(res.get("X-Truncated")).toBeUndefined();
+      // No single call asked for more than the 200-row page cap.
+      for (const [params] of mockQueryAllTransfers.mock.calls) {
+        expect(params.limit).toBeLessThanOrEqual(200);
+      }
     });
 
-    it("always uses offset=0 for CSV export", async () => {
-      mockQueryAllTransfers.mockResolvedValue({ total: 100, transfers: [], hasMore: false, nextCursor: null });
+    it("caps at 10,000 rows and says so in headers when there is more", async () => {
+      mockPagedTransfers(10_001);
 
-      await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
 
-      expect(mockQueryAllTransfers).toHaveBeenCalledWith(
-        expect.objectContaining({ offset: 0 })
-      );
+      expect(res.status).toBe(200);
+      expect(res.text.split("\n")).toHaveLength(10_001);
+      expect(res.get("X-Truncated")).toBe("true");
+      expect(res.get("X-Row-Limit")).toBe("10000");
+    });
+
+    it("does not claim truncation at exactly the cap", async () => {
+      mockPagedTransfers(10_000);
+
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      expect(res.text.split("\n")).toHaveLength(10_001);
+      expect(res.get("X-Truncated")).toBeUndefined();
+      expect(res.get("X-Row-Limit")).toBeUndefined();
     });
 
     it("returns 400 for invalid fromDate", async () => {
@@ -904,6 +955,27 @@ describe("Transfer route handlers", () => {
 
       expect(res.status).toBe(200);
       expect(res.text).toContain('"CONTRACT,WITH,COMMAS"');
+    });
+
+    it("properly escapes CSV values with carriage returns", async () => {
+      const transfers = [
+        { ...makeTransfer({
+          id: 1,
+          fromAddress: BOB,
+          toAddress: ALICE,
+          contractId: "CONTRACT\rWITH\rRETURNS",
+          amount: "10000000",
+          ledgerClosedAt: new Date("2025-01-15T10:30:45Z"),
+          ledger: 1001,
+          eventType: "transfer",
+        }), direction: "incoming" as const },
+      ];
+      mockQueryAllTransfers.mockResolvedValue({ total: 1, transfers, hasMore: false, nextCursor: null });
+
+      const res = await request(app).get(`/transfers/address/${ALICE}/export.csv`);
+
+      expect(res.status).toBe(200);
+      expect(res.text).toContain('"CONTRACT\rWITH\rRETURNS"');
     });
   });
 

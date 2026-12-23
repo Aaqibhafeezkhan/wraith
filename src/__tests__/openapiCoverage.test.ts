@@ -171,26 +171,16 @@ describe("OpenAPI route coverage (W085)", () => {
   }
 
   /**
-   * Routes that are registered but not yet in the spec, as of 2026-10-06.
+   * Routes that are registered but not yet in the spec.
    *
-   * The NGN rails landed after this guard was written. Documenting them means
-   * seven more request/response schemas, which is a different piece of work
-   * from the one this test exists for.
-   *
-   * This is NOT an escape hatch, because the assertion below is equality in
-   * both directions: a new undocumented route still fails, and documenting one
-   * of these without deleting it from the list fails too. The list can only
-   * shrink, and it shrinks by someone writing the schema.
+   * Empty since #291 documented the seven NGN-rail routes that used to be
+   * listed here. It stays as an empty list rather than being deleted so the
+   * assertion below keeps its shape: equality in both directions means a
+   * new undocumented route fails, and the only way back onto this list is
+   * by name, in a diff a reviewer can see — or, for a route that genuinely
+   * belongs undocumented, an `x-internal: true` registration with a reason.
    */
-  const KNOWN_UNDOCUMENTED = [
-    "get /ngn/bills/{orderid}",
-    "get /ngn/onramp/orders/{orderid}",
-    "get /ngn/onramp/rate",
-    "post /ngn/bills",
-    "post /ngn/customers",
-    "post /ngn/customers/kyc",
-    "post /ngn/onramp/orders",
-  ];
+  const KNOWN_UNDOCUMENTED: string[] = [];
 
   it("every route registered on the app appears in the generated spec", () => {
     const missing = routes

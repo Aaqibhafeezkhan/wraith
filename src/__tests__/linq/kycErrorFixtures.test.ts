@@ -22,6 +22,7 @@ import { createNgnRouter } from "../../api/ngn";
 import { networkMiddleware } from "../../middleware/network";
 import { LinqError } from "../../linq/client";
 import { submitCustomerKyc } from "../../linq/onramp";
+import { renderMetrics, _resetMetrics } from "../../metrics";
 import {
   kycErrors,
   kycErrorsRaw,
@@ -75,6 +76,22 @@ function stubProvider(c: KycErrorCase): jest.Mock {
   const stub = jest.fn().mockResolvedValue(providerResponse(c));
   global.fetch = stub as never;
   return stub;
+}
+
+/**
+ * Only the `kyc_attempts_total` series lines from a /metrics dump.
+ *
+ * The privacy assertions below are scoped to these lines on purpose: the
+ * counter's labels are the whole record, so this is where a NIN or customer
+ * reference could ride along. Asserting against the entire dump is a false
+ * positive waiting to happen — TEST_NIN is eleven zeros, which occur
+ * naturally inside unrelated metric values and timestamps.
+ */
+function kycSeries(metricsText: string): string {
+  return metricsText
+    .split("\n")
+    .filter((line) => line.startsWith("kyc_attempts_total{"))
+    .join("\n");
 }
 
 beforeEach(() => {
@@ -239,4 +256,70 @@ describe("the route's own NIN shape check", () => {
       expect(typeof res.body.error).toBe("string");
     },
   );
+});
+
+describe("KYC outcomes are counted by documented code (#272)", () => {
+  beforeEach(() => {
+    _resetMetrics();
+  });
+
+  // Every fixtured documented code, driven through the real route with only
+  // fetch stubbed, increments exactly its own series.
+  it.each(asRows(byKind("documented")))("%s increments kyc_attempts_total", async (_id, c) => {
+    stubProvider(c);
+    await postKyc();
+
+    const code = (c.provider.body as { code: string }).code;
+    const text = await renderMetrics();
+    expect(text).toContain(`kyc_attempts_total{outcome="failure",code="${code}"} 1`);
+    // The counter's labels are the whole record: no NIN, no customer
+    // reference, and no provider prose may ride along into /metrics.
+    // Scoped to the series lines — see kycSeries.
+    expect(kycSeries(text)).not.toContain(TEST_NIN);
+    expect(kycSeries(text)).not.toContain("veil_fixture_customer");
+  });
+
+  it.each(asRows([...byKind("undocumented"), ...byKind("no_code")]))(
+    "%s is bucketed as other, never labelled verbatim",
+    async (_id, c) => {
+      stubProvider(c);
+      await postKyc();
+
+      const text = await renderMetrics();
+      expect(text).toContain('kyc_attempts_total{outcome="failure",code="other"} 1');
+      const providerCode = (c.provider.body as { code?: string } | undefined)?.code;
+      if (providerCode) expect(kycSeries(text)).not.toContain(`code="${providerCode}"`);
+      expect(kycSeries(text)).not.toContain(TEST_NIN);
+    },
+  );
+
+  it("counts a verified submission as success with code none", async () => {
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        JSON.stringify({ customerRef: "veil_fixture_customer", verified: true, status: "verified" }),
+    }) as never;
+
+    const res = await postKyc();
+
+    expect(res.status).toBe(200);
+    const text = await renderMetrics();
+    expect(text).toContain('kyc_attempts_total{outcome="success",code="none"} 1');
+    expect(kycSeries(text)).not.toContain(TEST_NIN);
+    expect(kycSeries(text)).not.toContain("veil_fixture_customer");
+  });
+
+  it("counts the route's own format check, which never reaches the provider", async () => {
+    const stub = jest.fn();
+    global.fetch = stub as never;
+
+    await postKyc("123");
+
+    expect(stub).not.toHaveBeenCalled();
+    expect(await renderMetrics()).toContain(
+      'kyc_attempts_total{outcome="failure",code="invalid_nin_format"} 1',
+    );
+  });
 });

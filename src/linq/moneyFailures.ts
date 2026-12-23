@@ -29,6 +29,7 @@ import { prisma } from "../db";
 import { Prisma } from "@prisma/client";
 import { when } from "../prismaWhen";
 import { moneyFailuresTotal } from "../metrics";
+import { sendTelegramMoneyFailureAlert } from "./telegramAlert";
 import { endingsOf, type ProviderEnding } from "./providerStatus";
 
 /**
@@ -123,8 +124,23 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
   // still the alert. A database outage dims the table, not the signal.
   moneyFailuresTotal.inc({ network, rail, kind });
 
+  const sendAlert = (firstSeen: Date) => {
+    // The Telegram request is deliberately detached from the caller's path.
+    // Its own timeout and error handling make this a best-effort notification.
+    void sendTelegramMoneyFailureAlert({
+      network,
+      rail,
+      kind,
+      orderId,
+      publicId: publicId ?? null,
+      providerCode: providerCode ?? null,
+      message,
+      firstSeen,
+    }).catch(() => undefined);
+  };
+
   try {
-    await prisma.moneyFailure.upsert({
+    const row = await prisma.moneyFailure.upsert({
       where: { network_kind_orderId: { network, kind, orderId } },
       create: {
         network,
@@ -142,6 +158,8 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
         occurrences: { increment: 1 },
       },
     });
+
+    if (row.occurrences === 1) sendAlert(row.createdAt);
   } catch (err) {
     // Loud, because the incident record is now missing and only the metric
     // above can still raise the alarm. The error's name only: a database
@@ -151,5 +169,7 @@ export async function recordMoneyFailure(params: RecordMoneyFailureParams): Prom
       `[money-failures] could not record ${kind} for order ${orderId}:`,
       (err as Error)?.name ?? "unknown error",
     );
+    // A missed database write must not suppress the operator alert.
+    sendAlert(new Date());
   }
 }

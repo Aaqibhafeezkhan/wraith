@@ -749,7 +749,9 @@ curl http://localhost:3000/status
   "networks": {
     "testnet": { "lastIndexedLedger": 5842100, "latestLedger": 5842102, "lagLedgers": 2, "running": true }
   },
+  "rails": { "configured": true },
   "dependencies": {
+    "railsConfigured": true,
     "railsUsable": true,
     "dependencies": {},
     "boundMs": 900000
@@ -772,6 +774,11 @@ single response shows one chain falling behind while the other is healthy.
 
 When RPC or rails are impaired, the route responds with HTTP 200 and `"status": "degraded"`,
 setting `stale: true`, `as_of_ledger`, and the `X-Data-Stale: true` response header.
+
+`rails.configured` reports whether the naira rails are configured on this
+deployment (the provider key is present). It is configuration only — `/status`
+never calls the provider to answer it — and it is distinct from indexer
+health: both can be true or false independently.
 
 `dependencies` reports passive observations from real provider calls (never
 live probes) within `dependency_status_bound_ms`. Observations are
@@ -824,6 +831,8 @@ events_skipped_total{network="mainnet",reason="malformed"} 0
 | `http_requests_total` | counter | `method`, `route`, `status` | HTTP requests served. `route` is the full Express route *pattern* (e.g. `/search`, `/offramp/rate`, `/accounts/:address/transfers`), never the raw URL, so addresses and dynamic parameters never become label values; an unmatched request reports `route="unknown"`. |
 | `http_request_duration_seconds` | histogram | `method`, `route` | HTTP latency, 5 ms to 40 s. Labeled by method and full route pattern. No `status` label — the split is rarely worth the extra series. |
 | `provider_request_duration_seconds` | histogram | `provider`, `operation`, `outcome` | Time inside a payment-provider call (Linq), separately from the request. Same unit and buckets as the HTTP histogram: `http_request_duration_seconds - provider_request_duration_seconds` is wraith's own time. `operation` is a fixed list (`offramp_order`, `bill_pay`, …), never a URL. |
+| `xlm_price_fetches_total` | counter | `outcome` | XLM price fetches from Horizon. Every XLM quote and order depends on this call, and it does not go through the provider client, so the provider metrics never saw it fail. `outcome` is one of `success`, `http_error`, `timeout`, `unreachable`, `bad_book` (empty/crossed/non-numeric book, or a non-JSON answer), `out_of_band` (a mid outside the sanity band) — never a URL, never a price. Counted once per fetch, not per caller: concurrent callers share one in-flight fetch and a cached price is not a fetch. Each failure also writes one structured `xlm_price.fetch_failed` log line naming the outcome. |
+| `xlm_price_fetch_duration_seconds` | histogram | `outcome` | Time spent fetching the XLM price, failures included. Same buckets as the HTTP/provider histograms, so a Horizon that is getting slow is visible before it starts hitting the 8 s fetch timeout. |
 
 Standard `process_*` and `nodejs_*` metrics are exported alongside these.
 
@@ -1305,6 +1314,29 @@ curl "http://localhost:3000/ngn/bills/data-bundles?provider=MTN"
 }
 ```
 
+`GET /ngn/availability` answers `{ "available": true }` when the naira rails are
+configured on this deployment and the request is for mainnet. It makes no
+provider call. Otherwise it answers `503` (`not_configured`) or `400`
+(`mainnet_only`).
+
+The money-moving naira routes are documented in the OpenAPI spec, with
+request, response and error shapes; `docs/ngn-rails.md` is the prose version.
+All are mainnet only and answer failures as `{ error, code }`:
+
+| Route | Purpose |
+| ----- | ------- |
+| `POST /ngn/customers` | Provision a customer once per person; safe to repeat |
+| `POST /ngn/customers/kyc` | Verify a customer by NIN (never stored, logged or returned) |
+| `GET /ngn/onramp/rate?coin=xlm` | Current naira rate per unit of `coin` (`xlm` or `usdc`) |
+| `POST /ngn/onramp/orders` | Create an order; returns the bank account to pay into |
+| `GET /ngn/onramp/orders/:orderId?customerRef=<customer-ref>` | Onramp order status; both identifiers required |
+| `POST /ngn/bills` | Create a bill order; returns the deposit address to pay |
+| `GET /ngn/bills/:orderId?customerRef=<customer-ref>` | Bill order status; both identifiers required |
+
+A status answer marked `stale: true` is our last recorded status while the
+provider is unreachable, not a live one, and omits the fields only the
+provider holds (bank details on an onramp, the deposit `wallet` on a bill).
+
 > The fee routes (`GET /fees`) are deliberately not described in this section;
 > issue #417 covers their documentation.
 
@@ -1671,10 +1703,11 @@ npx @veil/wraith-cli --help
 ```
 
 ### Configuration
-By default, the CLI connects to the public Wraith instance (`https://api.wraith.veil.co`). You can point it to a self-hosted instance or a local development server by setting the `WRAITH_URL` environment variable:
+Set the target Wraith API server via `WRAITH_URL` or `--url` (there is no built-in default host; use `http://localhost:3000` for local development). You can also select a network with `WRAITH_NETWORK` or `--network <testnet|mainnet>`, and configure HTTP timeouts with `--timeout <ms>` (default `15000`). See [cli/README.md](cli/README.md) for full details.
 
 ```bash
 export WRAITH_URL="http://localhost:3000"
+export WRAITH_NETWORK="testnet"
 ```
 
 ### Commands & Examples

@@ -37,6 +37,10 @@ jest.mock("../rpc", () => ({
 jest.mock("../indexer", () => ({
   getAllIndexerStats: jest.fn().mockReturnValue({}),
   runningNetworks: jest.fn().mockReturnValue([]),
+  isIndexerRunning: jest.fn().mockReturnValue(false),
+  getIndexerUnstartedReason: jest.fn().mockReturnValue("SOROBAN_RPC_URL_MAINNET is required"),
+  getIndexerNetworkState: jest.fn().mockReturnValue("never_started"),
+  refreshIndexerNetworkStates: jest.fn(),
   getIndexerStats: jest
     .fn()
     .mockReturnValue({ startedAt: "2024-01-01T00:00:00.000Z", uptimeSeconds: 100, totalIndexed: 50 }),
@@ -287,6 +291,55 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.status).toBe(200);
       expect(res.body.last_indexed_ledger).toBe(1000);
       expect(res.body.lastIndexedLedger).toBe(1000);
+    });
+
+    // #283: whether the money rails are configured, as its own field —
+    // separate from indexer health (`networks`, lag) and from the observed
+    // dependency outcomes. Configuration only: no provider call is made.
+    it.each([
+      ["configured", "test-key", true],
+      ["unconfigured", undefined, false],
+    ])("reports rails %s without calling the provider", async (_label, key, configured) => {
+      const originalKey = process.env.LINQ_API_KEY;
+      if (key === undefined) delete process.env.LINQ_API_KEY;
+      else process.env.LINQ_API_KEY = key;
+      const fetchSpy = jest.fn();
+      const originalFetch = global.fetch;
+      global.fetch = fetchSpy as never;
+      try {
+        const res = await request(app).get("/status");
+
+        expect(res.status).toBe(200);
+        expect(res.body.rails).toEqual({ configured });
+        expect(res.body.dependencies.railsConfigured).toBe(configured);
+        // Indexer health is reported independently of rail configuration.
+        expect(res.body.networks).toBeDefined();
+        expect(res.body.lastIndexedLedger).toBe(1000);
+        expect(fetchSpy).not.toHaveBeenCalled();
+      } finally {
+        global.fetch = originalFetch;
+        if (originalKey === undefined) delete process.env.LINQ_API_KEY;
+        else process.env.LINQ_API_KEY = originalKey;
+      }
+    });
+
+    it("enabled-but-not-running network is top-level degraded, still serving (#278)", async () => {
+      process.env.NETWORKS = "testnet,mainnet";
+      try {
+        const res = await request(app).get("/status");
+        expect(res.status).toBe(200);
+        expect(res.body.ok).toBe(true);
+        expect(res.body.status).toBe("degraded");
+        expect(res.body.indexing.state).toBe("never_started");
+        expect(res.body.indexing.notRunning).toEqual(
+          expect.arrayContaining([{ network: "mainnet", state: "never_started" }]),
+        );
+        expect(res.body.networks.mainnet.state).toBe("never_started");
+        const health = await request(app).get("/healthz");
+        expect(health.status).toBe(200);
+      } finally {
+        delete process.env.NETWORKS;
+      }
     });
   });
 

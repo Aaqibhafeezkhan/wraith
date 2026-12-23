@@ -44,6 +44,7 @@ import rateLimit, { type RateLimitRequestHandler } from "express-rate-limit";
 
 import { requestNetwork } from "../middleware/network";
 import {
+  recordKycFailure,
   recordOrderCreated,
   recordOrderTerminal,
   terminalStatusOf,
@@ -693,6 +694,22 @@ export function createNgnRouter(
     }
   });
 
+  /**
+   * Are the naira rails switched on in this deployment and network?
+   *
+   * Mirrors `GET /offramp/availability`: answers the availability gate without
+   * calling Linq or spending the shared rate allowance. Both router-level gates
+   * above (`isConfigured` and `assertOnrampNetwork`) have already run before
+   * this handler is reached.
+   */
+  router.get("/availability", (_req: Request, res: Response) => {
+    // no-store: this is the answer a client gates a CTA on, and a cached 200
+    // from before a rollback would keep offering naira rails that 503 on every
+    // other route.
+    res.setHeader("Cache-Control", "no-store");
+    res.json({ available: true });
+  });
+
   // ── Customer provisioning ──────────────────────────────────────────────────
 
   /**
@@ -793,6 +810,10 @@ export function createNgnRouter(
     // apps wrote for it was unreachable in practice and a typo fell through to
     // their generic 400 copy. Same condition, same code: not a mapping.
     if (!/^\d{11}$/.test(nin)) {
+      // Counted like a provider refusal (#272): this check catches the
+      // condition almost every time, so leaving it out would make
+      // invalid_nin_format look rare when it is merely answered locally.
+      recordKycFailure("invalid_nin_format");
       sendError(res, 400, "invalid_nin_format", "A NIN is 11 digits");
       return;
     }

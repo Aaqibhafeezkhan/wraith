@@ -426,6 +426,122 @@
         }
       }
     },
+    "/ngn/availability": {
+      "get": {
+        "summary": "Are the naira rails enabled on this deployment and network",
+        "description": "Answers the availability gate for the `/ngn` surface without calling the provider or spending the shared rate allowance. Matches `GET /offramp/availability`.",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "available": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "available"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_network / network_not_enabled / mainnet_only)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/ngn/customers/status": {
       "get": {
         "summary": "Is this customer reference verified?",
@@ -751,6 +867,2254 @@
         }
       }
     },
+    "/ngn/customers": {
+      "post": {
+        "summary": "Provision a naira-rail customer",
+        "description": "One-time per person, not per order. Safe to call again with the same `customerRef`: the existing customer comes back with `created: false`, unchanged — a repeat with different details keeps the first ones. Persist the returned `customerRef`; when the email already belongs to another reference, that reference is returned with `reusedExistingRef: true` and is the one every later call must use.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customerRef": {
+                    "type": "string",
+                    "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                    "example": "veil_a1b2c3d4e5f6"
+                  },
+                  "firstName": {
+                    "type": "string",
+                    "description": "The customer's first name. Personal data.",
+                    "example": "Example"
+                  },
+                  "lastName": {
+                    "type": "string",
+                    "description": "The customer's last name. Personal data.",
+                    "example": "Person"
+                  },
+                  "email": {
+                    "type": "string",
+                    "description": "The customer's email address, forwarded to the provider as this customer's email of record. Personal data.",
+                    "example": "person@example.invalid"
+                  },
+                  "phone": {
+                    "type": "string",
+                    "description": "The customer's phone number. Personal data; no example is given for it."
+                  }
+                },
+                "required": [
+                  "customerRef",
+                  "firstName",
+                  "lastName",
+                  "email",
+                  "phone"
+                ],
+                "additionalProperties": {
+                  "nullable": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "customerRef": {
+                      "type": "string",
+                      "description": "The reference to use from now on. Persist this value and stop using the one sent if they differ — see `reusedExistingRef`.",
+                      "example": "veil_a1b2c3d4e5f6"
+                    },
+                    "verified": {
+                      "type": "boolean",
+                      "description": "Whether this customer has passed identity verification."
+                    },
+                    "created": {
+                      "type": "boolean",
+                      "description": "False when the customer already existed when the provider answered: provisioning is keyed on `customerRef` alone and is safe to repeat, but a repeat keeps the first details rather than updating them."
+                    },
+                    "reusedExistingRef": {
+                      "type": "boolean",
+                      "description": "Present and true only when the email was already registered under a different reference, which `customerRef` now names. The caller must persist that reference: every later KYC and order under the sent one would be refused."
+                    }
+                  },
+                  "required": [
+                    "customerRef",
+                    "verified",
+                    "created"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ngn/customers/kyc": {
+      "post": {
+        "summary": "Verify a customer by NIN",
+        "description": "Once per person, ever: a NIN that has verified one customer cannot verify a second. The NIN is handed straight to the provider — never stored, never logged, never returned. An 11-digit shape check runs here first, so an obvious typo is refused without spending a rate-limited verification attempt.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customerRef": {
+                    "type": "string",
+                    "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                    "example": "veil_a1b2c3d4e5f6"
+                  },
+                  "nin": {
+                    "type": "string",
+                    "pattern": "^\\d{11}$",
+                    "description": "The customer's National Identification Number: exactly 11 digits. Personal data under Nigeria's NDPA. It is handed straight to the provider and is never stored, never logged and never returned; no example value is given for it. A NIN verifies once, ever, against one customer reference."
+                  }
+                },
+                "required": [
+                  "customerRef",
+                  "nin"
+                ],
+                "additionalProperties": {
+                  "nullable": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "customerRef": {
+                      "type": "string",
+                      "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                      "example": "veil_a1b2c3d4e5f6"
+                    },
+                    "verified": {
+                      "type": "boolean",
+                      "description": "Whether the customer is verified after this submission."
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "The provider's verification status word, e.g. `verified`.",
+                      "example": "verified"
+                    }
+                  },
+                  "required": [
+                    "customerRef",
+                    "verified",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_request, or invalid_nin_format when the NIN is not 11 digits; also mainnet_only on a testnet session)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "This NIN has already verified a customer (code: nin_already_used)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Identity verification failed (code: nin_verification_failed)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ngn/onramp/rate": {
+      "get": {
+        "summary": "Current naira rate for a coin",
+        "description": "Naira per one unit of `coin`. The path says onramp; the side of the provider's book depends on the coin — `xlm` from the buy side, `usdc` from the sell side, because a bill is the only thing USDC buys here. Fetch immediately before creating an order and pass that value through.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "xlm",
+                "usdc"
+              ],
+              "description": "Asset to price. Required: there is no default, because a caller that forgot the coin would otherwise be handed a plausible rate in the wrong unit. `xlm` is quoted from the provider's buy side; `usdc` from the sell side, because the only thing USDC buys on these routes is a bill — see docs/ngn-rails.md.",
+              "example": "xlm"
+            },
+            "required": true,
+            "description": "Asset to price. Required: there is no default, because a caller that forgot the coin would otherwise be handed a plausible rate in the wrong unit. `xlm` is quoted from the provider's buy side; `usdc` from the sell side, because the only thing USDC buys on these routes is a bill — see docs/ngn-rails.md.",
+            "name": "coin",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "coin": {
+                      "type": "string",
+                      "enum": [
+                        "xlm",
+                        "usdc"
+                      ],
+                      "description": "The asset `rate` is quoted per unit of.",
+                      "example": "xlm"
+                    },
+                    "rate": {
+                      "type": "number",
+                      "description": "Naira per one unit of `coin`, not naira per dollar. Fetch it immediately before creating an order and pass that value through; never reuse one.",
+                      "example": 290
+                    }
+                  },
+                  "required": [
+                    "coin",
+                    "rate"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_coin when `coin` is missing or not xlm/usdc; also mainnet_only on a testnet session)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ngn/onramp/orders": {
+      "post": {
+        "summary": "Create an onramp order (naira in, crypto out)",
+        "description": "Returns the bank account to transfer `amountNgn` into; the crypto is delivered to `walletAddress` once the deposit confirms, with nothing further to call. Not idempotent: a resubmitted request creates a second order, and the unpaid one lapses at `expiresAt`.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customerRef": {
+                    "type": "string",
+                    "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                    "example": "veil_a1b2c3d4e5f6"
+                  },
+                  "amountStableCoin": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?$"
+                      }
+                    ],
+                    "description": "How much of `coin` the customer receives. Despite the name, for an `xlm` order this is an amount of XLM. A JSON number or a plain decimal string."
+                  },
+                  "walletAddress": {
+                    "type": "string",
+                    "pattern": "^G[A-Z2-7]{55}$",
+                    "description": "The Stellar address the crypto is delivered to. A classic Stellar account address (`G…`), not the smart-wallet contract (`C…`): the provider pays by classic operation, which cannot name a contract as its destination."
+                  },
+                  "rate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "description": "Naira per one unit of the coin, as quoted by `GET /ngn/onramp/rate` immediately before ordering — not naira per dollar. An order whose rate sits more than 15% from the current quote is refused with `rate_out_of_date`; fetch the rate again rather than retrying with this one.",
+                    "example": 290
+                  },
+                  "coin": {
+                    "type": "string",
+                    "enum": [
+                      "xlm"
+                    ],
+                    "description": "Asset to buy. XLM only for now: the provider holds no USDC liquidity to deliver, so `usdc` is refused with `coin_not_available` rather than taking naira for an order that cannot be filled. Quoting `usdc` on the rate route still works.",
+                    "example": "xlm"
+                  }
+                },
+                "required": [
+                  "customerRef",
+                  "amountStableCoin",
+                  "walletAddress",
+                  "rate",
+                  "coin"
+                ],
+                "additionalProperties": {
+                  "nullable": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Order created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orderId": {
+                      "type": "string",
+                      "description": "The provider's order id. Needed, with `customerRef`, to read status.",
+                      "example": "00000000-0000-4000-8000-000000000000"
+                    },
+                    "customerRef": {
+                      "type": "string",
+                      "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                      "example": "veil_a1b2c3d4e5f6"
+                    },
+                    "accountNumber": {
+                      "type": "string",
+                      "description": "The Nigerian bank account the customer pays naira into. Bank details are personal data; no example is given for it."
+                    },
+                    "bankName": {
+                      "type": "string",
+                      "description": "The bank holding `accountNumber`.",
+                      "example": "Example Bank"
+                    },
+                    "accountName": {
+                      "type": "string",
+                      "description": "The name on the bank account to pay into. Personal data; no example is given for it."
+                    },
+                    "amountNgn": {
+                      "type": "number",
+                      "description": "Naira to transfer into the bank account.",
+                      "example": 1000
+                    },
+                    "amountStableCoin": {
+                      "type": "number",
+                      "description": "Amount of the coin delivered once the deposit confirms.",
+                      "example": 3.4
+                    },
+                    "fee": {
+                      "type": "number",
+                      "description": "The provider's fee, in naira."
+                    },
+                    "expiresAt": {
+                      "type": "string",
+                      "description": "ISO-8601 time after which the order is dead and the customer must start again. Show bank details with a countdown to this, never without.",
+                      "example": "2026-01-01T00:00:00.000Z"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "The provider's status word for the order, e.g. `initiated`.",
+                      "example": "initiated"
+                    }
+                  },
+                  "required": [
+                    "orderId",
+                    "customerRef",
+                    "accountNumber",
+                    "bankName",
+                    "accountName",
+                    "amountNgn",
+                    "amountStableCoin",
+                    "fee",
+                    "expiresAt",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The customer has not completed identity verification (code: customer_not_verified)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ngn/onramp/orders/{orderId}": {
+      "get": {
+        "summary": "Read an onramp order's status",
+        "description": "Both identifiers are required: `orderId` alone reads nothing, and another customer's order answers the same 404 as one that does not exist. When the provider is unreachable the last recorded status is answered instead, marked `stale: true` and without bank details.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The provider's order id, as returned when the order was created. On its own it reads nothing: `customerRef` must also match, and another customer's order answers the same 404 as one that does not exist.",
+              "example": "00000000-0000-4000-8000-000000000000"
+            },
+            "required": true,
+            "description": "The provider's order id, as returned when the order was created. On its own it reads nothing: `customerRef` must also match, and another customer's order answers the same 404 as one that does not exist.",
+            "name": "orderId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+              "example": "veil_a1b2c3d4e5f6"
+            },
+            "required": true,
+            "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+            "name": "customerRef",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK (live, or stale from our record when the provider is unreachable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orderId": {
+                      "type": "string",
+                      "example": "00000000-0000-4000-8000-000000000000"
+                    },
+                    "customerRef": {
+                      "type": "string",
+                      "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                      "example": "veil_a1b2c3d4e5f6"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "The provider's status word for the order, e.g. `initiated`, `settled`, `failed`.",
+                      "example": "initiated"
+                    },
+                    "amount": {
+                      "type": "number",
+                      "description": "Amount of the coin this order delivers.",
+                      "example": 3.4
+                    },
+                    "amountNgn": {
+                      "type": "number",
+                      "description": "Naira amount of the order.",
+                      "example": 1000
+                    },
+                    "bankName": {
+                      "type": "string",
+                      "description": "The bank holding the account to pay into. Live answers only: absent from a stale answer (see `stale`), which never invents bank details.",
+                      "example": "Example Bank"
+                    },
+                    "accountNumber": {
+                      "type": "string",
+                      "description": "The bank account to pay naira into. Bank details are personal data, so no example is given. Live answers only: absent when `stale` is true."
+                    },
+                    "accountName": {
+                      "type": "string",
+                      "description": "The name on the bank account. Personal data, so no example is given. Live answers only: absent when `stale` is true."
+                    },
+                    "providerStatus": {
+                      "type": "string",
+                      "description": "The recorded provider status word. Present on a stale answer, where it equals `status`.",
+                      "example": "initiated"
+                    },
+                    "stale": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ],
+                      "description": "Present and true only when the provider was unreachable and this is our last recorded status, not a live one. A client must not present it as current."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Why the answer is stale. Present only alongside `stale`."
+                    }
+                  },
+                  "required": [
+                    "orderId",
+                    "customerRef",
+                    "status",
+                    "amount",
+                    "amountNgn"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ngn/bills": {
+      "post": {
+        "summary": "Create a bill order (crypto out of the wallet)",
+        "description": "Reserves the order and locks the rate; nothing is vended until `amountStableCoin` of `coin` arrives at the returned `wallet`. The provider settles at whatever amount actually arrives, so the deposit must be the amount quoted. Not idempotent: a resubmitted request creates a second order, and the unpaid one is never vended.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "customerRef": {
+                    "type": "string",
+                    "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                    "example": "veil_a1b2c3d4e5f6"
+                  },
+                  "billCategory": {
+                    "type": "string",
+                    "enum": [
+                      "airtime",
+                      "data",
+                      "electricity",
+                      "cabletv",
+                      "betting"
+                    ],
+                    "description": "What is being bought.",
+                    "example": "airtime"
+                  },
+                  "provider": {
+                    "type": "string",
+                    "description": "The biller, e.g. the network for airtime.",
+                    "example": "MTN"
+                  },
+                  "customerId": {
+                    "type": "string",
+                    "description": "Who the bill is for: a phone number for airtime and data, a meter number for electricity, an account or smartcard number for the rest. Personal data: it is passed straight to the provider and stored nowhere here, and no example value is given for it."
+                  },
+                  "amountNgn": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?$"
+                      }
+                    ],
+                    "description": "What the user is buying, in naira. A JSON number or a plain decimal string."
+                  },
+                  "amountStableCoin": {
+                    "anyOf": [
+                      {
+                        "type": "number",
+                        "minimum": 0,
+                        "exclusiveMinimum": true
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^\\d+(\\.\\d+)?$"
+                      }
+                    ],
+                    "description": "What that costs in `coin` at `rate`. The deposit must be this amount: the provider settles at whatever actually arrives, so an underpayment is a smaller bill, not a failed order. A JSON number or a plain decimal string."
+                  },
+                  "rate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "exclusiveMinimum": true,
+                    "description": "Naira per one unit of the coin, as quoted by `GET /ngn/onramp/rate` immediately before ordering — not naira per dollar. An order whose rate sits more than 15% from the current quote is refused with `rate_out_of_date`; fetch the rate again rather than retrying with this one.",
+                    "example": 290
+                  },
+                  "coin": {
+                    "type": "string",
+                    "enum": [
+                      "xlm",
+                      "usdc"
+                    ],
+                    "description": "Asset the bill is funded with, from the user's own wallet.",
+                    "example": "xlm"
+                  },
+                  "refundAddress": {
+                    "type": "string",
+                    "pattern": "^G[A-Z2-7]{55}$",
+                    "description": "Where the deposit is returned if the biller rejects the purchase after the user has already paid. An address the user controls — their own wallet, never ours. A classic Stellar account address (`G…`), not the smart-wallet contract (`C…`): the provider pays by classic operation, which cannot name a contract as its destination."
+                  }
+                },
+                "required": [
+                  "customerRef",
+                  "billCategory",
+                  "provider",
+                  "customerId",
+                  "amountNgn",
+                  "amountStableCoin",
+                  "rate",
+                  "coin",
+                  "refundAddress"
+                ],
+                "additionalProperties": {
+                  "nullable": true
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Order created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "The provider's order id. Needed, with `customerRef`, to read status from `GET /ngn/bills/{orderId}`.",
+                      "example": "00000000-0000-4000-8000-000000000000"
+                    },
+                    "customerRef": {
+                      "type": "string",
+                      "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                      "example": "veil_a1b2c3d4e5f6"
+                    },
+                    "wallet": {
+                      "type": "string",
+                      "description": "The Stellar address the user sends `amountStableCoin` of the coin to. Nothing is vended until that deposit arrives; creating the order only reserves it and locks the rate."
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "The provider's status word for the order, e.g. `initiated`.",
+                      "example": "initiated"
+                    }
+                  },
+                  "required": [
+                    "id",
+                    "customerRef",
+                    "wallet",
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "The customer has not completed identity verification (code: customer_not_verified)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/ngn/bills/{orderId}": {
+      "get": {
+        "summary": "Read a bill order's status",
+        "description": "Both identifiers are required: `orderId` alone reads nothing, and another customer's order answers the same 404 as one that does not exist. `status` is translated for clients, with the provider's raw word in `providerStatus`. When the provider is unreachable the last recorded status is answered instead, marked `stale: true` and without the deposit `wallet`, `description` or `created`.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "description": "The provider's order id, as returned when the order was created. On its own it reads nothing: `customerRef` must also match, and another customer's order answers the same 404 as one that does not exist.",
+              "example": "00000000-0000-4000-8000-000000000000"
+            },
+            "required": true,
+            "description": "The provider's order id, as returned when the order was created. On its own it reads nothing: `customerRef` must also match, and another customer's order answers the same 404 as one that does not exist.",
+            "name": "orderId",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+              "example": "veil_a1b2c3d4e5f6"
+            },
+            "required": true,
+            "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+            "name": "customerRef",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK (live, or stale from our record when the provider is unreachable)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "orderId": {
+                      "type": "string",
+                      "example": "00000000-0000-4000-8000-000000000000"
+                    },
+                    "customerRef": {
+                      "type": "string",
+                      "description": "Our identifier for the person, stable for the life of their install. Derived from the wallet address, never a provider id.",
+                      "example": "veil_a1b2c3d4e5f6"
+                    },
+                    "status": {
+                      "type": "string",
+                      "description": "Client-facing status: the provider's word translated where clients need a terminal word they recognise (a provider `settled` arrives as `settled (completed)`). The raw provider word is in `providerStatus`.",
+                      "example": "initiated"
+                    },
+                    "providerStatus": {
+                      "type": "string",
+                      "description": "The provider's raw status word, before translation into `status`.",
+                      "example": "initiated"
+                    },
+                    "billCategory": {
+                      "type": "string",
+                      "description": "What was bought. Absent from a stale answer that never recorded it.",
+                      "example": "airtime"
+                    },
+                    "amountNgn": {
+                      "type": "number",
+                      "description": "Naira amount of the bill.",
+                      "example": 1000
+                    },
+                    "amountStableCoin": {
+                      "type": "number",
+                      "description": "Amount of the coin the bill cost.",
+                      "example": 3.4
+                    },
+                    "wallet": {
+                      "type": "string",
+                      "description": "The deposit address the crypto was sent to. Live answers only: absent from a stale answer (see `stale`) — the address we record is the refund address, which is not sent under this name."
+                    },
+                    "description": {
+                      "type": "string",
+                      "description": "The provider's description of the purchase. Live answers only."
+                    },
+                    "created": {
+                      "type": "string",
+                      "description": "ISO-8601 creation time. Live answers only.",
+                      "example": "2026-01-01T00:00:00.000Z"
+                    },
+                    "updated": {
+                      "type": "string",
+                      "description": "ISO-8601 time of the last status change; on a stale answer, when our record was last updated.",
+                      "example": "2026-01-01T00:00:00.000Z"
+                    },
+                    "stale": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ],
+                      "description": "Present and true only when the provider was unreachable and this is our last recorded status, not a live one. A client must not present it as current."
+                    },
+                    "reason": {
+                      "type": "string",
+                      "description": "Why the answer is stale. Present only alongside `stale`."
+                    }
+                  },
+                  "required": [
+                    "orderId",
+                    "customerRef",
+                    "status",
+                    "amountNgn",
+                    "amountStableCoin"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad Request (invalid_request / invalid_coin / invalid_address / rate_out_of_date / coin_not_available / invalid_network / network_not_enabled / mainnet_only, or a provider refusal code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not Found (code: not_found, or the provider's customer_not_found / order_not_found)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limited (veil_rate_limited ours / rate_limited the provider's; a provider 429 may carry retryAfterSeconds)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal Server Error (code: internal_error)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Provider error or unreachable (code: provider_error / provider_unreachable, or the provider's own code)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Naira rails not configured on this deployment (code: not_configured)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "504": {
+            "description": "Provider did not respond in time (code: provider_timeout)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string",
+                      "description": "Prose for a person. Never branch on it — it changes when the provider rewords an error."
+                    },
+                    "code": {
+                      "type": "string",
+                      "description": "Stable machine-readable reason. Provider codes arrive verbatim; wraith-assigned codes are catalogued in docs/ngn-rails.md.",
+                      "example": "coin_not_available"
+                    },
+                    "retryAfterSeconds": {
+                      "type": "number",
+                      "description": "On a provider 429 only: how long the shared limit asks you to wait."
+                    }
+                  },
+                  "required": [
+                    "error",
+                    "code"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/metrics": {
       "get": {
         "summary": "Prometheus metrics",
@@ -841,6 +3205,14 @@
                           "running": {
                             "type": "boolean"
                           },
+                          "state": {
+                            "type": "string",
+                            "enum": [
+                              "running",
+                              "never_started",
+                              "stalled"
+                            ]
+                          },
                           "reason": {
                             "type": "string"
                           }
@@ -861,6 +3233,57 @@
                       "enum": [
                         "healthy",
                         "degraded"
+                      ]
+                    },
+                    "rails": {
+                      "type": "object",
+                      "properties": {
+                        "configured": {
+                          "type": "boolean",
+                          "description": "True when the naira rails are configured on this deployment (provider key present). Configuration only: /status makes no provider call, so this says nothing about whether the key works."
+                        }
+                      },
+                      "required": [
+                        "configured"
+                      ]
+                    },
+                    "indexing": {
+                      "type": "object",
+                      "properties": {
+                        "state": {
+                          "type": "string",
+                          "enum": [
+                            "running",
+                            "never_started",
+                            "stalled"
+                          ]
+                        },
+                        "notRunning": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "network": {
+                                "type": "string"
+                              },
+                              "state": {
+                                "type": "string",
+                                "enum": [
+                                  "never_started",
+                                  "stalled"
+                                ]
+                              }
+                            },
+                            "required": [
+                              "network",
+                              "state"
+                            ]
+                          }
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "notRunning"
                       ]
                     },
                     "dependencies": {
@@ -915,6 +3338,7 @@
                     "latestLedger",
                     "lagLedgers",
                     "status",
+                    "rails",
                     "dependencies"
                   ],
                   "additionalProperties": {
@@ -2143,6 +4567,7 @@
     "/transfers/address/{address}/export.csv": {
       "get": {
         "summary": "Export transfers to CSV",
+        "description": "Streams up to 10,000 transfers for the address as CSV, read in batches. When more rows match than the cap, the response carries X-Truncated: true and X-Row-Limit: 10000 so the file never silently stops short.",
         "parameters": [
           {
             "schema": {
@@ -2263,6 +4688,24 @@
         "responses": {
           "200": {
             "description": "CSV export",
+            "headers": {
+              "X-Truncated": {
+                "description": "Present as `true` only when the 10,000-row cap cut the result",
+                "schema": {
+                  "type": "string",
+                  "enum": [
+                    "true"
+                  ]
+                }
+              },
+              "X-Row-Limit": {
+                "description": "The row cap the result was cut at; present only with X-Truncated",
+                "schema": {
+                  "type": "integer",
+                  "example": 10000
+                }
+              }
+            },
             "content": {
               "text/csv": {
                 "schema": {
