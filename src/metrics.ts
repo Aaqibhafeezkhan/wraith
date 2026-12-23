@@ -1049,6 +1049,122 @@ export function recordCacheRequest(route: string, result: CacheResult): void {
   cacheRequestsTotal.inc({ route, result });
 }
 
+// ─── Display-amount rendering fallbacks (#446) ────────────────────────────────
+
+/**
+ * The only reasons `toDisplayAmount` may fall back, and the only legal values
+ * of the `reason` label. A stored amount that is not a whole number
+ * (`bad_amount`) and a token `decimals` answer outside the i128-plausible
+ * range (`bad_decimals`) are counted so rows that render as their raw stored
+ * text can be found from a scrape instead of from a bug report. Nothing else
+ * may become a `reason`: never a contract id, an amount, or an error message.
+ */
+export const DISPLAY_AMOUNT_FALLBACK_REASONS = ["bad_amount", "bad_decimals"] as const;
+export type DisplayAmountFallbackReason = (typeof DISPLAY_AMOUNT_FALLBACK_REASONS)[number];
+
+/**
+ * Rows whose display amount could not be computed and was returned as the
+ * stored text instead. Bounded by construction: the label set is exactly
+ * {@link DISPLAY_AMOUNT_FALLBACK_REASONS}.
+ */
+export const displayAmountFallbacksTotal = new Counter({
+  name: "display_amount_fallbacks_total",
+  help: "Stored amounts or token decimals that could not be rendered, by reason",
+  labelNames: ["reason"] as const,
+  registers: [registry],
+});
+
+/** True when `value` is one of {@link DISPLAY_AMOUNT_FALLBACK_REASONS}. */
+export function isDisplayAmountFallbackReason(
+  value: unknown,
+): value is DisplayAmountFallbackReason {
+  return (
+    typeof value === "string" &&
+    (DISPLAY_AMOUNT_FALLBACK_REASONS as readonly string[]).includes(value)
+  );
+}
+
+/**
+ * Record one rendering fallback under a fixed reason word.
+ *
+ * Re-checks the reason at runtime so an untyped caller can never add a third
+ * label value.
+ */
+export function recordDisplayAmountFallback(reason: DisplayAmountFallbackReason): void {
+  if (!isDisplayAmountFallbackReason(reason)) return;
+  displayAmountFallbacksTotal.inc({ reason });
+}
+
+// Both series exist at zero from process start, so a scrape before the first
+// bad row still shows the metric and its bounded label set.
+for (const reason of DISPLAY_AMOUNT_FALLBACK_REASONS) {
+  displayAmountFallbacksTotal.inc({ reason }, 0);
+}
+
+// ─── Contract tombstone checks (#444) ────────────────────────────────────────
+
+/**
+ * The outcome vocabulary for `tombstone_checks_total`, and the only legal
+ * values of its `outcome` label:
+ *
+ *  - `live`       — the instance entry exists and its TTL is still ahead of us
+ *  - `expired`    — the entry exists and its `liveUntilLedger` is behind us
+ *  - `not_found`  — the network has no instance entry (never deployed, or the
+ *    storage expired and was evicted/archived so the key answers empty)
+ *  - `failed`     — the lookup itself failed (timeout, rate limit, bad endpoint)
+ *
+ * Nothing else may become an `outcome`, and no contract id is ever a label: a
+ * watch list is unbounded, and the per-contract detail belongs in the log
+ * line and the `ContractTombstone` row, not in the scrape.
+ */
+export const TOMBSTONE_CHECK_OUTCOMES = ["live", "expired", "not_found", "failed"] as const;
+export type TombstoneCheckOutcome = (typeof TOMBSTONE_CHECK_OUTCOMES)[number];
+
+/**
+ * Contract liveness checks by network and outcome.
+ *
+ * Every outcome is counted, including `failed`: a check that fails on every
+ * attempt used to be indistinguishable from a chain on which nothing had
+ * expired, and `rate(tombstone_checks_total{outcome="failed"}) > 0` is the
+ * alert that says so.
+ */
+export const tombstoneChecksTotal = new Counter({
+  name: "tombstone_checks_total",
+  help: "Contract instance liveness checks, per network and outcome (live, expired, not_found, failed)",
+  labelNames: ["network", "outcome"] as const,
+  registers: [registry],
+});
+
+/** True when `value` is one of {@link TOMBSTONE_CHECK_OUTCOMES}. */
+export function isTombstoneCheckOutcome(value: unknown): value is TombstoneCheckOutcome {
+  return (
+    typeof value === "string" &&
+    (TOMBSTONE_CHECK_OUTCOMES as readonly string[]).includes(value)
+  );
+}
+
+/** Record one liveness check under a fixed outcome word. */
+export function recordTombstoneCheck(
+  network: Network,
+  outcome: TombstoneCheckOutcome,
+): void {
+  if (!isTombstoneCheckOutcome(outcome)) return;
+  tombstoneChecksTotal.inc({ network, outcome });
+}
+
+/**
+ * Touch every tombstone-check series for `networks` at zero, so a scrape shows
+ * "nothing checked yet" rather than no data at all before the first cadence
+ * elapses (the cadence is deliberately rare — one check per hundred polls).
+ */
+export function initTombstoneMetrics(networks: readonly Network[]): void {
+  for (const network of networks) {
+    for (const outcome of TOMBSTONE_CHECK_OUTCOMES) {
+      tombstoneChecksTotal.inc({ network, outcome }, 0);
+    }
+  }
+}
+
 /** Serialize the registry in Prometheus text exposition format. */
 export function renderMetrics(): Promise<string> {
   return registry.metrics();

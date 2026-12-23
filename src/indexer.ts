@@ -13,6 +13,7 @@ import {
   ledgersGapTotal,
   recordActiveSource,
   recordChainTip,
+  initTombstoneMetrics,
   setIndexerNetworkState,
   type IndexerActiveSource,
   type IndexerNetworkState,
@@ -771,6 +772,11 @@ export async function startIndexer(network?: Network): Promise<void> {
   // Warm the token metadata cache from the database so the first batch does
   // not pay an RPC round-trip per contract it has already seen before.
   await initTokenCache(net);
+
+  // Zero every tombstone-check series for this network now, so a scrape before
+  // the first (rare) cadence shows the metric and its bounded outcome labels
+  // rather than nothing at all (#444).
+  initTombstoneMetrics([net]);
 
   // Seed the known-pool set from what is already recorded. Without this a
   // restart forgets which contracts are pools and silently stops recording

@@ -121,7 +121,14 @@ and are not applied by startup — see
 
 ### 5. Seed the database (optional)
 
-Populate the database with deterministic test data for development and testing:
+Populate the database with deterministic test data for development and testing.
+The seed fills every table the read API serves from — `TokenTransfer`,
+`NftTransfer`, `AccountSummary`, `TokenMetadata` (so `/tokens` answers and
+`displayAmount` uses each token's real decimals, including one seeded token
+with 6 rather than 7), `NftMetadata` (so NFT owner lookups carry metadata),
+`HostFnLog`, one `LpShareTransfer` deposit and one withdrawal, one
+`ContractTombstone`, and an `IndexerState` row at the highest seeded ledger so
+`/status` reports indexed progress:
 
 ```bash
 npm run db:seed
@@ -132,6 +139,51 @@ By default, this seeds `testnet`. To seed `mainnet`:
 ```bash
 npm run db:seed -- --network=mainnet
 ```
+
+Flags (both `--flag value` and `--flag=value` spellings work for `--network`;
+the boolean flags also accept `--flag=false`):
+
+- `--network <testnet|mainnet>` — which chain's rows to write. Defaults to
+  `STELLAR_NETWORK`, then to `testnet`. An unknown network is refused, not
+  guessed.
+- `--fresh-dates` — shift every seeded timestamp by one constant so the newest
+  seeded row lands close to now, keeping the gaps between rows. Default off:
+  the fixture dates stay at their fixed early-2025 values, which is what the
+  integration fixtures expect. Use it when you plan to start the indexer with
+  retention pruning on, so the first prune does not delete the seed as already
+  older than `RETENTION_DAYS`.
+- `--reset` — first delete the seeded network's rows from the tables this
+  script writes, and only those tables (`TokenTransfer`, `NftTransfer`,
+  `AccountSummary`, `TokenMetadata`, `NftMetadata`, `HostFnLog`,
+  `LpShareTransfer`, `ContractTombstone`, `IndexerState`); order, fee,
+  webhook, push and Discord tables are never touched. It prints the network and
+  the table list before deleting anything, and refuses to run with
+  `NODE_ENV=production`. Because every insert uses `skipDuplicates`, a plain
+  re-run without `--reset` inserts nothing the second time — the flag is how a
+  changed fixture replaces its old rows.
+
+One example query per seeded table (assuming `npm run db:seed` on `testnet` and
+the service on `http://localhost:3000`; contract ids and addresses are the
+seed's own made-up strkeys, so copy them from here rather than shortening them):
+
+- `TokenTransfer` — `curl "http://localhost:3000/transfers/incoming/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"`
+- `NftTransfer` — `curl "http://localhost:3000/nfts/transfers?limit=50"`
+- `AccountSummary` — `curl "http://localhost:3000/summary/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF"`
+- `TokenMetadata` — `curl "http://localhost:3000/tokens"` (returns both seeded
+  tokens; the second carries `decimals: 6`, and its transfers render at six
+  decimals, e.g. `"40000000"` → `"40.000000"`. Seed before starting the
+  service, or restart it afterwards: `/tokens` reads the token cache, which is
+  loaded from the database at startup)
+- `NftMetadata` — `curl "http://localhost:3000/nfts/owners/CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM/token-001"`
+  (returns the owner plus `metadata: { name: "Seed NFT 001", tokenUri: … }`)
+- `HostFnLog` — `curl "http://localhost:3000/host-fn/CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM"`
+  (seeded function names include `transfer`, `mint`, `deposit`, `swap` and
+  `clawback`)
+- `LpShareTransfer` — no read route yet; query it directly:
+  `psql "$DATABASE_URL" -c 'SELECT "poolId", action, shares, ledger FROM "wraith"."LpShareTransfer" ORDER BY ledger;'`
+- `ContractTombstone` — `psql "$DATABASE_URL" -c 'SELECT "contractId", "liveUntilLedger", "detectedLedger", "restoredLedger" FROM "wraith"."ContractTombstone";'`
+- `IndexerState` — `curl "http://localhost:3000/status"` (reports ledger 2006,
+  the highest seeded ledger)
 
 ### 6. Rebuild account summaries (maintenance)
 
@@ -183,7 +235,7 @@ Expected response:
       "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGO6V",
       "toAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
       "amount": "40000000",
-      "displayAmount": "4.0000000",
+      "displayAmount": "40.000000",
       "ledger": 2004,
       "ledgerClosedAt": "2025-02-01T00:00:00.000Z",
       "txHash": "e6a506f95d3cd66a8ab3c0fbb9b47ab4a5d4ed35fb401c202a18a8c3d3231faa",
@@ -445,7 +497,7 @@ console.log(data);
 //       "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGO6V",
 //       "toAddress":   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
 //       "amount":        "40000000",
-//       "displayAmount": "4.0000000",
+//       "displayAmount": "40.000000",
 //       "ledger": 2004,
 //       "ledgerClosedAt": "2025-02-01T00:00:00.000Z",
 //       "txHash": "e6a506f95d3cd66a8ab3c0fbb9b47ab4a5d4ed35fb401c202a18a8c3d3231faa",

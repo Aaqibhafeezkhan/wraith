@@ -366,11 +366,59 @@ model ContractTombstone {
   // (detectedLedger > liveUntilLedger).
   detectedLedger Int
 
+  // The ledger at which a tombstoned contract was observed live again.
+  // Soroban storage can be restored (a `restore_footprint` op re-archives the
+  // entry and resets its TTL), so a tombstone is not necessarily for ever:
+  // when a later liveness check finds the instance entry back, this is set to
+  // that check's ledger and the row is kept. Null means "still expired as far
+  // as we have observed". Additive (nullable, no default to backfill) so
+  // `prisma db push` applies it without touching existing rows (#444).
+  restoredLedger Int?
+
   createdAt DateTime @default(now())
 
   // First expiry detection wins, per network; re-detection is a no-op.
   @@unique([network, contractId])
   @@index([network, detectedLedger])
+  @@schema("wraith")
+}
+
+// ─── Contract Liveness Observations ──────────────────────────────────────────
+// Durable memory that a watched contract *was* live on a network (#444).
+//
+// A liveness check can come back "not found" for two opposite reasons: the
+// contract id was never deployable as written (a configuration mistake — warn
+// once, never tombstone), or its storage expired so long ago that the network
+// has already evicted/archived the instance entry and the key simply answers
+// empty (the strongest possible expiry signal — tombstone it). Those two are
+// only distinguishable by remembering that we once read a live entry for the
+// id, which is what this row is.
+//
+// A registry, not history: like KnownLpPool it is deliberately absent from the
+// retention prune (PRUNE_TABLES in src/metrics.ts / pruneOldTransfers in
+// src/db.ts). Deleting a row here would quietly turn a later eviction of the
+// same contract back into "possibly a typo", which is exactly the silence this
+// table exists to end.
+model ContractLivenessObservation {
+  // Which chain the contract was seen live on. A contract id is only unique
+  // within a network, so the row is keyed per network — the same reason
+  // ContractTombstone above is.
+  network String @default("testnet")
+
+  // The contract whose instance entry was read live (C...)
+  contractId String
+
+  // The ledger of the check that last saw the entry live.
+  lastSeenLiveLedger Int
+
+  // The entry's liveUntilLedger as last read live, when it reported one.
+  // Null means the entry existed but carried no TTL we could resolve.
+  lastLiveUntilLedger Int?
+
+  firstSeenLiveAt DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  @@id([network, contractId])
   @@schema("wraith")
 }
 

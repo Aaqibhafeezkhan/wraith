@@ -12,6 +12,9 @@ import {
   recordOrderTerminal,
   terminalStatusOf,
   recordChainTip,
+  recordDisplayAmountFallback,
+  recordTombstoneCheck,
+  initTombstoneMetrics,
   registry,
   _resetMetrics,
   httpRequestsTotal,
@@ -76,6 +79,8 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.text).toContain("# TYPE chain_tip_ledger gauge");
       expect(res.text).toContain("# TYPE last_indexed_ledger gauge");
       expect(res.text).toContain("# TYPE db_query_duration_seconds histogram");
+      expect(res.text).toContain("# TYPE display_amount_fallbacks_total counter");
+      expect(res.text).toContain("# TYPE tombstone_checks_total counter");
     });
 
     it("reports recorded samples with their labels", async () => {
@@ -87,6 +92,8 @@ describe("Prometheus metrics (#39)", () => {
       lastIndexedLedger.set({ network: "testnet" }, 987_654);
       recordRpcError("testnet", "retry");
       recordChainTip("testnet", 1050);
+      recordTombstoneCheck("testnet", "failed");
+      recordDisplayAmountFallback("bad_amount");
 
       const res = await request(app).get("/metrics");
 
@@ -98,6 +105,29 @@ describe("Prometheus metrics (#39)", () => {
       expect(res.text).toContain('last_indexed_ledger{network="testnet"} 987654');
       expect(res.text).toContain('rpc_errors_total{network="testnet",outcome="retry"} 1');
       expect(res.text).toContain('chain_tip_ledger{network="testnet"} 1050');
+      expect(res.text).toContain('tombstone_checks_total{network="testnet",outcome="failed"} 1');
+      expect(res.text).toContain('display_amount_fallbacks_total{reason="bad_amount"} 1');
+    });
+
+    it("pre-creates every tombstone-check outcome series at zero for a started network", async () => {
+      initTombstoneMetrics(["testnet"]);
+
+      const res = await request(app).get("/metrics");
+
+      for (const outcome of ["live", "expired", "not_found", "failed"]) {
+        expect(res.text).toContain(
+          `tombstone_checks_total{network="testnet",outcome="${outcome}"} 0`,
+        );
+      }
+      // The outcome label is the bounded four-value set and nothing else.
+      const outcomeLines = res.text
+        .split("\n")
+        .filter((line) => line.startsWith("tombstone_checks_total{"));
+      expect(outcomeLines).toHaveLength(4);
+      for (const line of outcomeLines) {
+        expect(line).toMatch(/outcome="(live|expired|not_found|failed)"/);
+        expect(line).toMatch(/network="testnet"/);
+      }
     });
 
     it("does not depend on the database or RPC being up", async () => {
