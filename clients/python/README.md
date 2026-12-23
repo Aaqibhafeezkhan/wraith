@@ -54,7 +54,9 @@ for nft_tx in nft_page.transfers:
     print(nft_tx.contract_id, nft_tx.token_id, nft_tx.to_address)
 
 owner = client.nft_owner("CNFT...", "42")
-print(owner.owner, owner.burned)
+print(owner.contract_id, owner.token_id, owner.owner)
+if owner.metadata is not None:  # None when the token has no stored metadata
+    print(owner.metadata.name, owner.metadata.token_uri)
 
 # Webhook subscriptions & delivery logs
 subs = client.webhooks()
