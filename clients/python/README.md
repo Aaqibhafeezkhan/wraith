@@ -30,8 +30,8 @@ for transfer in page.transfers:
     # is_sac distinguishes SAC-wrapped classic assets from native Soroban tokens
     print(transfer.contract_id, transfer.amount, transfer.is_sac)
 
-# Paginate with the cursor
-if page.next_cursor:
+# Paginate: has_more says whether another page exists, next_cursor asks for it
+if page.has_more:
     more = client.incoming_transfers("GABC...", cursor=page.next_cursor)
 
 # Per-asset holdings for an account
