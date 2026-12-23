@@ -60,7 +60,7 @@ function Transfers({ address }: { address: string }) {
 
 ## Hooks
 
-One hook per read endpoint this client covers:
+One hook per endpoint this client covers:
 
 | Resource  | Hook                                                                            | Endpoint                          |
 | --------- | ------------------------------------------------------------------------------ | --------------------------------- |
@@ -76,10 +76,23 @@ One hook per read endpoint this client covers:
 | Webhooks  | `useWebhookDeliveries`                                                          | `GET /webhooks/{id}/deliveries`     |
 | Host fns  | `useHostFunctionLogs`                                                           | `GET /host-fn/{contractId}`         |
 | Status    | `useStatus`                                                                     | `GET /status`                       |
+| Offramp   | `useOfframpAvailability`                                                        | `GET /offramp/availability`         |
+| Offramp   | `useOfframpRate`                                                                | `GET /offramp/rate`                 |
+| Offramp   | `useOfframpTrustline`                                                           | `GET /offramp/trustline`            |
+| Offramp   | `useVerifyBank` (mutation)                                                      | `POST /offramp/verify-bank`         |
+| Offramp   | `useCreateOfframpOrder` (mutation)                                              | `POST /offramp/orders`              |
+| Offramp   | `useOfframpOrder`                                                               | `GET /offramp/orders/{orderId}`     |
+| Fees      | `useFees`                                                                       | `GET /fees`                         |
+| Search    | `useSearch`                                                                     | `GET /search`                       |
+| Candles   | `useCandles`                                                                    | `GET /candles/{bucket}/{contractId}` |
+| NGN       | `useNgnCustomerStatus`                                                          | `GET /ngn/customers/status`         |
+| NGN       | `useNgnDataBundles`                                                             | `GET /ngn/bills/data-bundles`       |
 
 Each hook takes its path params, an optional typed `query` object, and an
 optional React Query `options` object (`useTransactionTransfers` and
-`useWebhooks` have no query parameters, so they take `options` directly).
+`useWebhooks` have no query parameters, so they take `options` directly). The
+two marked as mutations take only `options`, and get the request body through
+`mutate` or `mutateAsync`.
 Non-2xx responses reject with a `WraithError` (`.status`, `.body`). Use the
 exported `queryKeys` factory to invalidate or prefetch:
 
@@ -97,7 +110,8 @@ the same address on testnet and mainnet is two cache entries. A network set
 by hand via `headers: { "X-Network": "mainnet" }` is picked up the same way;
 the explicit `network` option wins if both are given.
 
-Most hooks also accept a per-request `query.network`, which beats the client
+The hooks for transfers, accounts, assets, NFTs, host functions, status and
+search also accept a per-request `query.network`, which beats the client
 default (matching the API, where the query parameter wins over the header)
 and is what the cache key records:
 
@@ -111,6 +125,11 @@ const wraith = createWraithClient({
 const { data } = useAccountSummary(address, { network: "mainnet" });
 ```
 
+The other hooks (offramp, fees, candles, NGN, webhooks and
+`useTransactionTransfers`) have no such parameter and always follow the
+client's default. An offramp order can only be
+read back on the network it was created on.
+
 With no network configured anywhere, no selector is sent and the
 deployment's configured network answers; those results are cached under a
 `null` network segment, distinct from explicit testnet/mainnet entries.
@@ -118,6 +137,40 @@ Invalidating `queryKeys.<resource>.all` clears that resource on every
 network. When building a leaf key by hand with the `queryKeys` factory, pass
 the network the hook would resolve to (its `query.network`, else the
 client's default) as the last argument.
+
+## Cash-out (offramp), and its bearer token
+
+Creating an order is a **mutation**, never a query, because a second create can
+be a second payout. Choose an `idempotencyKey` for each order and send the same
+one when you retry. The response carries `accessToken`, and reading the order
+back needs it:
+
+```tsx
+const create = useCreateOfframpOrder();
+const order = useOfframpOrder(
+  create.data?.id ?? "",
+  create.data?.accessToken ?? "",
+  { enabled: create.isSuccess },
+);
+
+// In the confirm button's handler:
+create.mutate({
+  amountNGN: 74_000,
+  bankAccount: "0123456789",
+  bankCode: "044",
+  bankName: "Example Bank",
+  accountName: "Ada Example",
+  walletAddress: "GUSER…",
+  idempotencyKey: "a-key-you-keep-for-retries",
+});
+```
+
+`useOfframpOrder` sends the token as `Authorization: Bearer …`; the API answers
+401 without it and 404 when it belongs to another order. Keep the token: the
+API stores only its hash. A retry with the same `idempotencyKey` answers with
+the same order and a new token, and the old token stops working. The token is
+not part of the query key, because keys are shown in devtools and written to a
+persisted cache.
 
 ## Coverage
 
@@ -135,16 +188,21 @@ What this client reaches today, against the whole API. `✅` the group in full,
 | Token directory      | —           | no `GET /tokens`                             |
 | Host-fn logs         | ✅          | Go also has it                                        |
 | Webhooks             | ◐           | `useWebhooks`, `useWebhookDeliveries` — no subscribe, no delete |
-| Search               | —           | missing; Go has it                                    |
-| Candles, fees, offramp, NGN rails | — | #308                                             |
+| Search               | ✅          |                                                           |
+| Candles              | ✅          | served only where OHLC is switched on, so its types are in `src/candles.ts` and not in the generated file |
+| Fees                 | ◐           | `useFees`; `GET /fees/report` is for operators and left out on purpose |
+| Offramp              | ✅          |                                                           |
+| NGN rails            | ◐           | `useNgnCustomerStatus`, `useNgnDataBundles` — no availability, rate, customer creation, KYC, orders or bills |
 | Exports, ops, liveness, bot and provider callbacks, GraphQL | — | deliberate      |
 
 The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-One caveat that is not about which routes exist: nothing here issues a `POST`,
-so the client is read-only by construction.
+The NGN order reads (`GET /ngn/onramp/orders/{orderId}` and
+`GET /ngn/bills/{orderId}`) need both the order id and its `customerRef`. When
+their hooks are written, both must be required arguments: a lookup with one of
+them would let anybody read a stranger's order.
 
 ## Regenerating
 
