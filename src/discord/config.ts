@@ -12,6 +12,7 @@
 
 import type { Network } from "../network";
 import { parseNetwork } from "../network";
+import { readIntEnv } from "../utils/env";
 
 /** The Soroban code every Veil wallet on mainnet runs. */
 const DEFAULT_WALLET_WASM_HASHES = [
@@ -34,9 +35,31 @@ function list(name: string, fallback: string[]): string[] {
   return parsed.length > 0 ? parsed : fallback;
 }
 
+// One warning per variable, not one per call: these are read again on every
+// tick of the recheck job and for every member it looks at.
+const warnedInvalidNumbers = new Set<string>();
+
+/**
+ * A whole number of 1 or more, or the fallback.
+ *
+ * Strict, through `readIntEnv`: `15m` is refused, not read as 15. With
+ * `Number.parseInt`, `DISCORD_RECHECK_TICK_MS=15m` became a timer that fired
+ * every 15 milliseconds, and nothing was logged.
+ *
+ * Unset and empty both mean "use the default" and warn about nothing:
+ * `docker-compose.yml` passes these variables through as empty strings.
+ */
 function positiveInt(name: string, fallback: number): number {
-  const parsed = Number.parseInt(text(name) ?? "", 10);
-  return Number.isInteger(parsed) && parsed > 0 ? parsed : fallback;
+  if (text(name) === null) return fallback;
+  return readIntEnv(name, {
+    defaultValue: fallback,
+    min: 1,
+    warn: (message) => {
+      if (warnedInvalidNumbers.has(name)) return;
+      warnedInvalidNumbers.add(name);
+      console.warn(message);
+    },
+  });
 }
 
 export interface DiscordConfig {
@@ -55,10 +78,6 @@ export function discordConfig(): DiscordConfig | null {
   const guildId = text("DISCORD_GUILD_ID");
   if (!applicationId || !publicKey || !botToken || !guildId) return null;
   return { applicationId, publicKey, botToken, guildId };
-}
-
-export function isDiscordConfigured(): boolean {
-  return discordConfig() !== null;
 }
 
 /** The chain the roles describe. Mainnet unless told otherwise. */
