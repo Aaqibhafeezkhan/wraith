@@ -52,9 +52,11 @@ export function createPushRouter(): Router {
           for (let i = 0; i < input.length; i++) {
             const parsed = pushMessageSchema.safeParse(input[i]);
             if (!parsed.success) {
-              res
-                .status(400)
-                .json({ error: parsed.error.issues[0]?.message ?? "invalid message at index " + i });
+              // Say which message of the list is wrong, counted from 0 like the
+              // index in the list. The check always has a text of its own, so
+              // the fallback alone never told the caller the position.
+              const reason = parsed.error.issues[0]?.message ?? "invalid message";
+              res.status(400).json({ error: `message ${i}: ${reason}`, code: "invalid_request" });
               return;
             }
             messages.push(parsed.data);
@@ -62,7 +64,9 @@ export function createPushRouter(): Router {
         } else {
           const parsed = pushMessageSchema.safeParse(input);
           if (!parsed.success) {
-            res.status(400).json({ error: parsed.error.issues[0]?.message ?? "invalid body" });
+            res
+              .status(400)
+              .json({ error: parsed.error.issues[0]?.message ?? "invalid body", code: "invalid_request" });
             return;
           }
           messages.push(parsed.data);
@@ -70,7 +74,7 @@ export function createPushRouter(): Router {
 
         const rateCheck = checkBatchSize([{ length: messages.length }]);
         if (!rateCheck.ok) {
-          res.status(400).json({ error: rateCheck.reason });
+          res.status(400).json({ error: rateCheck.reason, code: "invalid_request" });
           return;
         }
 
@@ -109,9 +113,10 @@ export function createPushRouter(): Router {
       try {
         const parsed = pushTokenRegistrationSchema.safeParse(req.body);
         if (!parsed.success) {
-          res
-            .status(400)
-            .json({ error: parsed.error.issues[0]?.message ?? "invalid token registration" });
+          res.status(400).json({
+            error: parsed.error.issues[0]?.message ?? "invalid token registration",
+            code: "invalid_request",
+          });
           return;
         }
 
@@ -176,18 +181,20 @@ export function createPushRouter(): Router {
       try {
         const { tokenHash } = req.params;
         if (!tokenHash || typeof tokenHash !== "string") {
-          res.status(400).json({ error: "tokenHash is required" });
+          res.status(400).json({ error: "tokenHash is required", code: "invalid_request" });
           return;
         }
         if (!TOKEN_HASH_PATTERN.test(tokenHash)) {
-          res.status(400).json({ error: "tokenHash must be a 64-char hex string" });
+          res
+            .status(400)
+            .json({ error: "tokenHash must be a 64-char hex string", code: "invalid_request" });
           return;
         }
 
         const network = requestNetwork(req);
         const count = await deactivateToken(network, tokenHash.toLowerCase());
         if (count === 0) {
-          res.status(404).json({ error: "token not found" });
+          res.status(404).json({ error: "token not found", code: "not_found" });
           return;
         }
         res.json({ ok: true });

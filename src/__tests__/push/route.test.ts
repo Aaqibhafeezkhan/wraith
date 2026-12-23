@@ -363,3 +363,129 @@ describe("createPushRouter (HTTP)", () => {
     });
   });
 });
+
+/**
+ * #650: errors of this API look like { error, code }, and the spec makes `code`
+ * required for the errors of /ops/push. Seven answers of the push routes sent
+ * only `error`, so a program could not tell what went wrong without reading
+ * the text. A bad message in a list also did not say which one it was.
+ */
+describe("push route errors carry a code (#650)", () => {
+  let app: express.Application;
+  const auth = ["Authorization", "Bearer test-token-123"] as const;
+  const good = (n: number) => ({ to: `ExponentPushToken[${n}]`, title: `Msg ${n}` });
+
+  beforeEach(() => {
+    process.env.OPS_TOKEN = "test-token-123";
+    process.env.NETWORKS = "testnet,mainnet";
+    jest.clearAllMocks();
+    (mockPrisma.pushToken.findMany as any).mockResolvedValue([]);
+    (mockPrisma.pushToken.updateMany as any).mockResolvedValue({ count: 1 });
+    app = makeApp();
+  });
+
+  afterEach(() => {
+    delete process.env.OPS_TOKEN;
+    delete process.env.NETWORKS;
+  });
+
+  /** The text the schema gives for this one message, without a position. */
+  function schemaTextFor(message: unknown): string {
+    const parsed = pushMessageSchema.safeParse(message);
+    if (parsed.success) throw new Error("expected a bad message");
+    return parsed.error.issues[0].message;
+  }
+
+  it("a bad message: 400, invalid_request, and the text as before", async () => {
+    const bad = { title: "no to" };
+    const res = await request(app).post("/ops/push").set(...auth).send(bad);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: schemaTextFor(bad), code: "invalid_request" });
+    expect(mockSendBatch).not.toHaveBeenCalled();
+  });
+
+  it("a bad message in a list: 400, invalid_request, and its position", async () => {
+    const bad = { title: "no to" };
+    const res = await request(app).post("/ops/push").set(...auth).send([good(0), good(1), bad]);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: `message 2: ${schemaTextFor(bad)}`, code: "invalid_request" });
+    expect(mockSendBatch).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["first", 0],
+    ["middle", 1],
+    ["last", 2],
+  ])("counts the position from 0: the %s of three is %i", async (_name, position) => {
+    const bad = { to: "ExponentPushToken[x]", badge: -1 };
+    const list: unknown[] = [good(0), good(1), good(2)];
+    list[position] = bad;
+
+    const res = await request(app).post("/ops/push").set(...auth).send(list);
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_request");
+    expect(res.body.error).toBe(`message ${position}: ${schemaTextFor(bad)}`);
+  });
+
+  it("names only the first bad message when two are bad", async () => {
+    const res = await request(app)
+      .post("/ops/push")
+      .set(...auth)
+      .send([good(0), { title: "a" }, { title: "b" }]);
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toMatch(/^message 1: /);
+  });
+
+  it("more than 100 messages: 400, invalid_request, and the text as before", async () => {
+    const res = await request(app)
+      .post("/ops/push")
+      .set(...auth)
+      .send(Array.from({ length: 101 }, (_, i) => good(i)));
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_request");
+    expect(res.body.error).toContain("batch exceeds 100 messages");
+    expect(Object.keys(res.body).sort()).toEqual(["code", "error"]);
+    expect(mockSendBatch).not.toHaveBeenCalled();
+  });
+
+  it("a bad token registration: 400, invalid_request", async () => {
+    const res = await request(app).post("/ops/push/tokens").set(...auth).send({ label: "no token" });
+
+    expect(res.status).toBe(400);
+    expect(res.body.code).toBe("invalid_request");
+    expect(typeof res.body.error).toBe("string");
+    expect(res.body.error.length).toBeGreaterThan(0);
+    expect(Object.keys(res.body).sort()).toEqual(["code", "error"]);
+    expect(mockPrisma.pushToken.upsert).not.toHaveBeenCalled();
+  });
+
+  it("a bad hash: 400, invalid_request, and the text as before", async () => {
+    const res = await request(app).delete("/ops/push/tokens/not-a-hash").set(...auth);
+
+    expect(res.status).toBe(400);
+    expect(res.body).toEqual({ error: "tokenHash must be a 64-char hex string", code: "invalid_request" });
+    expect(mockPrisma.pushToken.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("an unknown token: 404, not_found, and the text as before", async () => {
+    (mockPrisma.pushToken.updateMany as any).mockResolvedValue({ count: 0 });
+
+    const res = await request(app).delete(`/ops/push/tokens/${"a".repeat(64)}`).set(...auth);
+
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: "token not found", code: "not_found" });
+  });
+
+  it("a good request is answered as before, with no code", async () => {
+    const res = await request(app).post("/ops/push").set(...auth).send(good(0));
+
+    expect(res.status).toBe(202);
+    expect(res.body.ok).toBe(true);
+    expect(res.body.code).toBeUndefined();
+  });
+});
