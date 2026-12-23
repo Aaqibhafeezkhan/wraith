@@ -619,7 +619,7 @@ describe("Transfer route handlers", () => {
       const res = await request(app).get("/transfers/tx/abc123");
 
       expect(res.status).toBe(400);
-      expect(res.body.error).toBe("Invalid transaction hash: Must be 64 hex characters");
+      expect(res.body.error).toBe("txHash: Invalid transaction hash: Must be 64 hex characters");
       expect(mockQueryByTxHash).not.toHaveBeenCalled();
     });
 
@@ -628,7 +628,7 @@ describe("Transfer route handlers", () => {
       const res = await request(app).get(`/transfers/tx/${nonHexHash}`);
 
       expect(res.status).toBe(400);
-      expect(res.body.error).toBe("Invalid transaction hash: Must be 64 hex characters");
+      expect(res.body.error).toBe("txHash: Invalid transaction hash: Must be 64 hex characters");
       expect(mockQueryByTxHash).not.toHaveBeenCalled();
     });
   });
