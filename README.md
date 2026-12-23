@@ -818,16 +818,20 @@ transfers_stored_total{network="mainnet",type="host_fn"} 182802
 # TYPE events_skipped_total counter
 events_skipped_total{network="mainnet",reason="unrecognised"} 94100
 events_skipped_total{network="mainnet",reason="malformed"} 0
+# HELP chain_tip_ledger Latest chain tip ledger sequence observed, per network
+# TYPE chain_tip_ledger gauge
+chain_tip_ledger{network="mainnet"} 5842150
 ```
 
 | Metric | Type | Labels | What it says |
 | ------ | ---- | ------ | ------------ |
 | `ledgers_indexed_total` | counter | `network` | Ledgers the indexer has advanced through. A flat `rate()` on a network whose loop should be running means it has stalled. |
 | `transfers_stored_total` | counter | `network`, `type` | Rows persisted, split `fungible` / `nft` / `lp` / `host_fn` — each comes off a distinct parse path and one can break while the others keep working. `host_fn` is the table that once grew to 1 776 MB; its write rate is the number an operator most needs to watch. |
-| `rpc_errors_total` | counter | `outcome` | Failed RPC attempts. `retry` counts attempts `withRetry` absorbed, `exhausted` counts calls that gave up — a degrading endpoint shows up in `retry` long before it fails a call. |
+| `rpc_errors_total` | counter | `network`, `outcome` | Failed RPC attempts. `retry` counts attempts `withRetry` absorbed, `exhausted` counts calls that gave up — a degrading endpoint shows up in `retry` long before it fails a call. |
 | `events_skipped_total` | counter | `network`, `reason` | Events dropped during ingest. `unrecognised` is non-token events (normal background noise); `malformed` is a fungible token event whose structure was invalid; `nft_parse` is an NFT event `parseNftTransferEvent` returned null for; `host_fn` is a host-function log event that threw during parse. All carry `network` so a rising count can be pinned to a chain in a process running multiple networks. |
 | `webhook_amount_skipped_total` | counter | `reason` | Webhook `amountNGN` values discarded. `implausible` is a number outside the accepted band; `unparseable` is neither a number nor a plain decimal string. The event's status is still applied, so this counts lost amounts, not lost events. Any sustained rate means the provider's amount format or scale has changed. |
 | `last_indexed_ledger` | gauge | `network` | Highest committed ledger. Against the chain tip, this is lag. |
+| `chain_tip_ledger` | gauge | `network` | Latest chain tip observed. Compared with `last_indexed_ledger`, it measures indexer lag. |
 | `db_query_duration_seconds` | histogram | `operation` | Duration of instrumented DB operations, failures included. |
 | `http_requests_total` | counter | `method`, `route`, `status` | HTTP requests served. `route` is the full Express route *pattern* (e.g. `/search`, `/offramp/rate`, `/accounts/:address/transfers`), never the raw URL, so addresses and dynamic parameters never become label values; an unmatched request reports `route="unknown"`. |
 | `http_request_duration_seconds` | histogram | `method`, `route` | HTTP latency, 5 ms to 40 s. Labeled by method and full route pattern. No `status` label — the split is rarely worth the extra series. |
@@ -1772,13 +1776,3 @@ npx @veil/wraith-cli webhooks create https://your-app.com/webhook --events trans
 # Delete a webhook registration
 npx @veil/wraith-cli webhooks delete <webhook-id>
 ```
-
-***
-
-## References
-
-- [Stellar RPC](https://developers.stellar.org/network/soroban-rpc/methods/getEvents) [`getEvents`](https://developers.stellar.org/network/soroban-rpc/methods/getEvents)
-- [CAP-67 Unified Token Events](https://github.com/stellar/stellar-protocol/discussions/1553)
-- [SEP-41 Token Interface](https://stellar.org/protocol/sep-41)
-- [Token Transfer Processor](https://developers.stellar.org/docs/data/indexers/build-your-own/processors/token-transfer-processor)
-- [Galexie — Ledger Data Lake](https://developers.stellar.org/docs/data/indexers)
