@@ -4,7 +4,7 @@ All notable changes to Wraith are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## Unreleased
 
 ### Fixed
 - Discord bot Horizon reads (#386) no longer retry once per RPC endpoint;
@@ -49,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ### Fixed
 - **A typo in `NETWORKS` or in a contract list is no longer accepted without a word** (#452). `NETWORKS=testnet,mainet` now logs one start-up warning naming `mainet` (and still runs testnet), instead of silently indexing one chain while the operator believes both are running. The SAC, NFT, LP-pool and stealth-announcer contract lists now share one parser that trims, de-duplicates and checks each id with `StrKey.isValidContract`: a truncated id or a `G…` account address is dropped with one warning naming the variable and the entry, rather than reaching the RPC, where a single bad id fails the whole `getEvents` request for every contract on that network. Valid ids in the same list are still watched, warnings repeat at most once per variable per bad entry per process, and a configured SAC list with no valid entry left no longer falls back to the testnet default — the existing "no contracts to watch" path skips that network loudly. Nothing here stops the process.
 
-## [1.1.0] — PR #6
+## 1.1.0 — [PR #6](https://github.com/gloam-labs/wraith/pull/6)
 
 ### Added
 - Combined transfers endpoint: `GET /transfers/address/:address?direction=incoming|outgoing|both`
@@ -58,7 +58,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `eventType` query filter
 - `GET /summary/:address` aggregated transfer summary
 
-## [1.0.0] — Initial release
+## 1.0.0 — Initial release
 
 ### Added
 - Express REST API with `/transfers/incoming/:address` and `/transfers/outgoing/:address`
@@ -67,7 +67,3 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Prisma schema for events and transfers
 - Dockerfile + docker-compose
 - Deployed on Render at https://wraith-0jo1.onrender.com
-
-[Unreleased]: https://github.com/Miracle656/wraith/compare/v1.1.0...HEAD
-[1.1.0]: https://github.com/Miracle656/wraith/releases/tag/v1.1.0
-[1.0.0]: https://github.com/Miracle656/wraith/releases/tag/v1.0.0
