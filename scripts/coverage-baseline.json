@@ -32,22 +32,22 @@
       "branches": 68.75
     },
     "src/workers/": {
-      "lines": 87.77,
-      "statements": 87.25,
-      "functions": 55.55,
-      "branches": 94.11
+      "lines": 90.97,
+      "statements": 89.79,
+      "functions": 75,
+      "branches": 85.71
     },
     "src/workers/webhooks.ts": {
-      "lines": 83.82,
-      "statements": 83.11,
-      "functions": 38.46,
-      "branches": 95
+      "lines": 89.18,
+      "statements": 87.7,
+      "functions": 68.42,
+      "branches": 84.61
     },
     "src/jobs/": {
-      "lines": 89.42,
-      "statements": 88.75,
-      "functions": 87.8,
-      "branches": 72.26
+      "lines": 90.77,
+      "statements": 89.89,
+      "functions": 87.5,
+      "branches": 74.09
     }
   }
 }
