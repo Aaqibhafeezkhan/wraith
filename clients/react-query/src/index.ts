@@ -21,6 +21,7 @@ export { useAccountSummary, useAccountTransfers } from "./hooks/accounts";
 export { usePopularAssets } from "./hooks/assets";
 export { useNftTransfers } from "./hooks/nfts";
 export { useWebhooks, useWebhookDeliveries } from "./hooks/webhooks";
+export type { WebhookQueryOptions } from "./hooks/webhooks";
 export { useHostFunctionLogs } from "./hooks/hostFn";
 export { useStatus } from "./hooks/status";
 

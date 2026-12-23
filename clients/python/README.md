@@ -58,11 +58,17 @@ print(owner.contract_id, owner.token_id, owner.owner)
 if owner.metadata is not None:  # None when the token has no stored metadata
     print(owner.metadata.name, owner.metadata.token_uri)
 
-# Webhook subscriptions & delivery logs
-subs = client.webhooks()
+# Webhook subscriptions & delivery logs. Keep the secret: it signs the
+# deliveries, and reading or deleting the subscription needs it.
+secret = "..."  # a long random text, e.g. from `openssl rand -hex 32`
+created = client.create_webhook("https://example.com/hook", secret=secret)
+subs = client.webhooks(secret=secret)  # the subscriptions made with this secret
 for sub in subs.subscriptions:
-    deliveries = client.webhook_deliveries(sub.id, status="failed", limit=10)
+    deliveries = client.webhook_deliveries(
+        sub.id, secret=secret, status="failed", limit=10
+    )
     print(sub.id, sub.url, len(deliveries.deliveries))
+client.delete_webhook(created.id, secret=secret)
 
 client.close()  # or use the client as a context manager
 ```

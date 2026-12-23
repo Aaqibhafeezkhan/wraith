@@ -46,8 +46,24 @@ func WithHTTPClient(h *http.Client) Option {
 // WithHeader adds a header sent with every request (e.g. an API key).
 func WithHeader(key, value string) Option {
 	return func(c *Client) {
-		c.headers[key] = value
+		c.headers[http.CanonicalHeaderKey(key)] = value
 	}
+}
+
+// With returns a copy of c with more options applied. c itself does not change.
+func (c *Client) With(opts ...Option) *Client {
+	copied := &Client{
+		baseURL:    c.baseURL,
+		httpClient: c.httpClient,
+		headers:    make(map[string]string, len(c.headers)+len(opts)),
+	}
+	for k, v := range c.headers {
+		copied.headers[k] = v
+	}
+	for _, opt := range opts {
+		opt(copied)
+	}
+	return copied
 }
 
 // New creates a Client for the Wraith API rooted at baseURL.

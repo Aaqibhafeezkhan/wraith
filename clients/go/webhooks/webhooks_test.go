@@ -117,3 +117,41 @@ func TestDeliveries(t *testing.T) {
 		t.Errorf("lastStatusCode = %v, want 500", list.Deliveries[0].LastStatusCode)
 	}
 }
+
+func TestWithSecret(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = append(got, r.Header.Get("Authorization"))
+		w.Header().Set("content-type", "application/json")
+		_, _ = w.Write([]byte(`{"subscriptions":[],"deliveries":[]}`))
+	}))
+	defer srv.Close()
+
+	ctx := context.Background()
+	plain := webhooks.New(wraith.New(srv.URL))
+	own := plain.WithSecret("clé 密\n")
+
+	if _, err := own.List(ctx); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if _, err := own.Deliveries(ctx, 7, nil); err != nil {
+		t.Fatalf("Deliveries: %v", err)
+	}
+	// The client it came from keeps sending no secret.
+	if _, err := plain.List(ctx); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+	if _, err := plain.WithSecret("  ").List(ctx); err != nil {
+		t.Fatalf("List: %v", err)
+	}
+
+	want := []string{"Bearer clé 密", "Bearer clé 密", "", ""}
+	if len(got) != len(want) {
+		t.Fatalf("requests = %d, want %d", len(got), len(want))
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("request %d: Authorization = %q, want %q", i, got[i], want[i])
+		}
+	}
+}

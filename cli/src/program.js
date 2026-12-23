@@ -332,25 +332,51 @@ export function createProgram({
 
   // ── Command: webhooks ───────────────────────────────────────────────────────
 
+  const SECRET_ENV = 'WRAITH_WEBHOOK_SECRET';
+
+  /** The secret of the subscription: the flag first, then the environment. */
+  function webhookSecret(options) {
+    const secret = String(options.secret ?? env[SECRET_ENV] ?? '').trim();
+    return secret === '' ? undefined : secret;
+  }
+
+  /**
+   * The header that proves a subscription is the caller's. A header holds one
+   * byte per character and the API reads UTF-8, so the bytes are spelled out.
+   */
+  function secretHeaders(options) {
+    const secret = webhookSecret(options);
+    if (!secret) return {};
+    return { Authorization: Buffer.from(`Bearer ${secret}`, 'utf8').toString('latin1') };
+  }
+
   const webhooks = program
     .command('webhooks')
     .description('Manage webhook subscriptions (subcommand)');
 
   webhooks
     .command('list')
-    .description('List all registered webhooks')
+    .description('List the webhooks created with your secret')
+    .option('-s, --secret <secret>', `Secret the webhooks were created with (or set ${SECRET_ENV})`)
     .option('--json', 'Output raw machine-readable JSON')
     .action(async (options, cmd) => {
       try {
         const config = getConfig(cmd);
-        const result = await apiRequest(config, '/webhooks', {}, {}, fetchImpl);
+        const result = await apiRequest(
+          config,
+          '/webhooks',
+          {},
+          { headers: secretHeaders(options) },
+          fetchImpl
+        );
 
         if (options.json) {
           stdout(JSON.stringify(result, null, 2));
           return;
         }
 
-        if (!result || result.length === 0) {
+        const subscriptions = result?.subscriptions ?? [];
+        if (subscriptions.length === 0) {
           stdout(chalk.yellow('No webhooks registered.'));
           return;
         }
@@ -361,7 +387,7 @@ export function createProgram({
           colWidths: [8, 40, 30, 22],
         });
 
-        result.forEach((w) => {
+        subscriptions.forEach((w) => {
           table.push([
             w.id.toString(),
             w.url,
@@ -380,12 +406,14 @@ export function createProgram({
     .command('create <url>')
     .description('Register a new webhook subscription')
     .option('-e, --events <list>', 'Comma-separated event types to subscribe to (e.g. transfer,mint)')
+    .option('-s, --secret <secret>', `Secret that signs the deliveries (or set ${SECRET_ENV})`)
     .option('--json', 'Output raw machine-readable JSON')
     .action(async (url, options, cmd) => {
       try {
         const config = getConfig(cmd);
         const params = {
           url,
+          secret: webhookSecret(options),
           events: options.events ? options.events.split(',').map((e) => e.trim()) : undefined,
         };
 
@@ -416,6 +444,7 @@ export function createProgram({
   webhooks
     .command('delete <id>')
     .description('Delete a webhook subscription')
+    .option('-s, --secret <secret>', `Secret the webhook was created with (or set ${SECRET_ENV})`)
     .option('--json', 'Output raw machine-readable JSON')
     .action(async (id, options, cmd) => {
       try {
@@ -424,7 +453,7 @@ export function createProgram({
           config,
           `/webhooks/${id}`,
           {},
-          { method: 'DELETE' },
+          { method: 'DELETE', headers: secretHeaders(options) },
           fetchImpl
         );
 

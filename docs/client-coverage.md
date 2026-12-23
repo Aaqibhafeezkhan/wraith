@@ -24,7 +24,7 @@ reason this file exists:
 | Status | `/status` | ✅ | ✅ | ✅ | |
 | Token directory | `/tokens` | ✅ | — | — | open — missing from react-query and Python |
 | Host-fn logs | `/host-fn/{contractId}` | ✅ | ✅ | — | open — missing from Python |
-| Webhooks | `GET`/`POST /webhooks`, `DELETE /webhooks/{id}`, `/webhooks/{id}/deliveries` | ◐ | ◐ | ✅ | open — Go and react-query are read-only; Python can subscribe, list deliveries and delete |
+| Webhooks | `GET`/`POST /webhooks`, `DELETE /webhooks/{id}`, `/webhooks/{id}/deliveries` | ◐ | ◐ | ✅ | open — Go and react-query are read-only; Python can subscribe, list deliveries and delete. All three can send the secret of a subscription |
 | Search | `/search` | ✅ | ✅ | — | open — missing from Python |
 | Candles | `/candles/{bucket}/{contractId}` | — | ✅ | — | open — missing from Go and Python |
 | Fees | `/fees`, `/fees/report` | — | ◐ | — | open — `/fees` missing from Go and Python; deliberate — `/fees/report` is token-gated and for operators |

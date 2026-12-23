@@ -452,6 +452,61 @@ def test_create_and_delete_webhook(client):
 
 
 @responses.activate
+def test_webhook_calls_send_the_secret(client):
+    responses.add(
+        responses.GET, f"{BASE}/webhooks", json={"subscriptions": []}, status=200
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/webhooks/12/deliveries",
+        json={"total": 0, "limit": 50, "offset": 0, "deliveries": []},
+        status=200,
+    )
+    responses.add(
+        responses.DELETE, f"{BASE}/webhooks/12", json={"ok": True}, status=200
+    )
+
+    client.webhooks(secret="whsec_123")
+    client.webhook_deliveries(12, secret="whsec_123")
+    client.delete_webhook(12, secret="whsec_123")
+
+    assert len(responses.calls) == 3
+    for call in responses.calls:
+        assert call.request.headers["Authorization"] == "Bearer whsec_123"
+        # The secret belongs in the header, never in the address.
+        assert "whsec_123" not in call.request.url
+
+
+@responses.activate
+def test_webhook_secret_is_sent_as_utf8_without_outer_space(client):
+    responses.add(
+        responses.GET, f"{BASE}/webhooks", json={"subscriptions": []}, status=200
+    )
+
+    client.webhooks(secret="clé 密\n")
+
+    sent = responses.calls[0].request.headers["Authorization"]
+    assert sent.encode("latin-1") == "Bearer clé 密".encode("utf-8")
+
+
+@responses.activate
+def test_webhook_calls_without_a_secret_send_no_authorization(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/webhooks",
+        json={"error": "The secret of the webhook subscription is required", "code": "unauthorized"},
+        status=401,
+    )
+
+    with pytest.raises(WraithAPIError) as excinfo:
+        client.webhooks()
+
+    assert excinfo.value.status_code == 401
+    assert excinfo.value.code == "unauthorized"
+    assert "Authorization" not in responses.calls[0].request.headers
+
+
+@responses.activate
 def test_api_error_raises(client):
     responses.add(
         responses.GET,

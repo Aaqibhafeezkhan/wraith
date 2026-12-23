@@ -37,6 +37,18 @@ def _validate_network(network: Optional[str]) -> Optional[str]:
     return network
 
 
+def _secret_header(secret: Optional[str]) -> Optional[Dict[str, str]]:
+    """The ``Authorization`` header that proves a webhook subscription is yours.
+
+    ``requests`` sends a text header as Latin-1 and the API reads UTF-8, so the
+    UTF-8 bytes are handed over as Latin-1 characters. Plain ASCII is unchanged.
+    """
+    if secret is None or not secret.strip():
+        return None
+    value = f"Bearer {secret.strip()}".encode("utf-8").decode("latin-1")
+    return {"Authorization": value}
+
+
 class WraithClient:
     """A thin, typed wrapper over the Wraith REST API.
 
@@ -129,6 +141,7 @@ class WraithClient:
         params: Optional[Dict[str, Any]] = None,
         *,
         network: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
     ) -> Any:
         resolved_network = self._resolve_network(network)
         merged = dict(params) if params else {}
@@ -136,7 +149,10 @@ class WraithClient:
             merged["network"] = resolved_network
         clean = {k: v for k, v in merged.items() if v is not None}
         resp = self._session.get(
-            f"{self.base_url}{path}", params=clean, timeout=self.timeout
+            f"{self.base_url}{path}",
+            params=clean,
+            headers=headers,
+            timeout=self.timeout,
         )
         self._raise_for_error(resp)
         return resp.json()
@@ -159,11 +175,20 @@ class WraithClient:
             return {}
         return resp.json()
 
-    def _delete(self, path: str, *, network: Optional[str] = None) -> None:
+    def _delete(
+        self,
+        path: str,
+        *,
+        network: Optional[str] = None,
+        headers: Optional[Dict[str, str]] = None,
+    ) -> None:
         resolved_network = self._resolve_network(network)
         params = {"network": resolved_network} if resolved_network is not None else None
         resp = self._session.delete(
-            f"{self.base_url}{path}", params=params, timeout=self.timeout
+            f"{self.base_url}{path}",
+            params=params,
+            headers=headers,
+            timeout=self.timeout,
         )
         self._raise_for_error(resp)
 
@@ -394,9 +419,18 @@ class WraithClient:
         return NftOwner.from_dict(data)
 
     # ── Webhooks ────────────────────────────────────────────────────────────
-    def webhooks(self, *, network: Optional[str] = None) -> WebhookSubscriptionList:
-        """List all registered webhook subscriptions (``GET /webhooks``)."""
-        data = self._get("/webhooks", network=network)
+    def webhooks(
+        self, *, secret: Optional[str] = None, network: Optional[str] = None
+    ) -> WebhookSubscriptionList:
+        """List the webhook subscriptions created with ``secret``
+        (``GET /webhooks``).
+
+        The API answers 401 without a secret. An operator can pass the operator
+        token of the deployment as ``secret`` to list every subscription.
+        """
+        data = self._get(
+            "/webhooks", network=network, headers=_secret_header(secret)
+        )
         return WebhookSubscriptionList.from_dict(data)
 
     def webhook_deliveries(
@@ -406,14 +440,20 @@ class WraithClient:
         status: Optional[str] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
+        secret: Optional[str] = None,
         network: Optional[str] = None,
     ) -> WebhookDeliveryList:
         """Delivery log for a webhook subscription
-        (``GET /webhooks/:id/deliveries``)."""
+        (``GET /webhooks/:id/deliveries``).
+
+        ``secret`` is the one the subscription was created with. The API answers
+        401 without it, and 404 when it is not the one of this subscription.
+        """
         data = self._get(
             f"/webhooks/{webhook_id}/deliveries",
             {"status": status, "limit": limit, "offset": offset},
             network=network,
+            headers=_secret_header(secret),
         )
         return WebhookDeliveryList.from_dict(data)
 
@@ -425,7 +465,11 @@ class WraithClient:
         filter: Optional[Dict[str, Any]] = None,
         network: Optional[str] = None,
     ) -> WebhookSubscription:
-        """Register a new webhook subscription (``POST /webhooks``)."""
+        """Register a new webhook subscription (``POST /webhooks``).
+
+        Keep ``secret``. It signs the deliveries, and the other webhook methods
+        need it to read or delete the subscription.
+        """
         data = self._post(
             "/webhooks",
             {"url": url, "secret": secret, "filter": filter},
@@ -434,10 +478,21 @@ class WraithClient:
         return WebhookSubscription.from_dict(data)
 
     def delete_webhook(
-        self, webhook_id: int, *, network: Optional[str] = None
+        self,
+        webhook_id: int,
+        *,
+        secret: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> None:
-        """Delete a webhook subscription (``DELETE /webhooks/:id``)."""
-        self._delete(f"/webhooks/{webhook_id}", network=network)
+        """Delete a webhook subscription (``DELETE /webhooks/:id``).
+
+        ``secret`` is the one the subscription was created with.
+        """
+        self._delete(
+            f"/webhooks/{webhook_id}",
+            network=network,
+            headers=_secret_header(secret),
+        )
 
     # ── Lifecycle ───────────────────────────────────────────────────────────
     def close(self) -> None:

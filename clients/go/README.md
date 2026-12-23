@@ -122,13 +122,28 @@ balance can differ from the on-chain balance.
 | `accounts`  | `accounts.New(c)`     | `Summary`, `Transfers`, `Balance`             |
 | `assets`    | `assets.New(c)`       | `PopularAssets`                              |
 | `nfts`      | `nfts.New(c)`         | `Transfers`, `Owner`                          |
-| `webhooks`  | `webhooks.New(c)`     | `List`, `Deliveries`                          |
+| `webhooks`  | `webhooks.New(c)`     | `WithSecret`, `List`, `Deliveries`            |
 | `status`    | `status.New(c)`       | `Get`                                         |
 | `search`    | `search.New(c)`       | `Search`                                      |
 | `tokens`    | `tokens.New(c)`       | `List`                                        |
 | `hostfn`    | `hostfn.New(c)`       | `Logs`                                        |
 
 Options: `wraith.WithHTTPClient(*http.Client)` and `wraith.WithHeader(k, v)`.
+`c.With(options...)` returns a copy of a client with more options.
+
+### Webhooks
+
+`List` and `Deliveries` need the secret the subscription was created with. Give
+it with `WithSecret`:
+
+```go
+hooks := webhooks.New(c).WithSecret(os.Getenv("WEBHOOK_SECRET"))
+own, err := hooks.List(ctx) // the subscriptions created with this secret
+log, err := hooks.Deliveries(ctx, id, &webhooks.DeliveriesParams{Status: "failed"})
+```
+
+Without it the API answers 401 (`Code` is `unauthorized`). An unknown id and an
+id with another secret both answer 404 (`not_found`).
 
 ## Errors
 

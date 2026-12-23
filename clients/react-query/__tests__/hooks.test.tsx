@@ -27,6 +27,7 @@ const BASE = "https://wraith.test";
 interface Captured {
   urls: string[];
   networks: (string | null)[];
+  authorizations: (string | null)[];
 }
 
 type StubBody =
@@ -43,7 +44,7 @@ function stubFetch(
   body: StubBody,
   status = 200,
 ): { fetch: typeof fetch; captured: Captured } {
-  const captured: Captured = { urls: [], networks: [] };
+  const captured: Captured = { urls: [], networks: [], authorizations: [] };
   const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url =
       typeof input === "string"
@@ -57,6 +58,7 @@ function stubFetch(
     const network = headers.get("x-network");
     captured.urls.push(url);
     captured.networks.push(network);
+    captured.authorizations.push(headers.get("authorization"));
     const payload =
       typeof body === "function"
         ? (body as (url: URL, network: string | null) => unknown)(
@@ -347,6 +349,78 @@ describe("@wraith/react-query hooks", () => {
     expect(cacheKeys(queryClient)).toEqual([
       queryKeys.webhooks.deliveries(7, query, "testnet"),
     ]);
+  });
+
+  it("the webhook hooks send the secret as a header and keep it out of the key", async () => {
+    const { fetch, captured } = stubFetch({ subscriptions: [], deliveries: [] });
+    const { wrapper, queryClient } = makeHarness(fetch);
+    const secret = "example webhook secret";
+    const { result } = renderHook(
+      () => ({
+        list: useWebhooks({ secret }),
+        log: useWebhookDeliveries(7, { limit: 10 }, { secret }),
+      }),
+      { wrapper },
+    );
+
+    await waitFor(() => {
+      expect(result.current.list.isSuccess).toBe(true);
+      expect(result.current.log.isSuccess).toBe(true);
+    });
+
+    expect(captured.authorizations).toEqual([
+      `Bearer ${secret}`,
+      `Bearer ${secret}`,
+    ]);
+    const keys = cacheKeys(queryClient);
+    expect(keys).toHaveLength(2);
+    expect(JSON.stringify(keys)).not.toContain(secret);
+    expect(captured.urls.join(" ")).not.toContain("example");
+  });
+
+  it("two webhook secrets do not share a cache entry", async () => {
+    const { fetch, captured } = stubFetch({ subscriptions: [] });
+    const { wrapper, queryClient } = makeHarness(fetch);
+    const { result, rerender } = renderHook(
+      ({ secret }: { secret: string }) => useWebhooks({ secret }),
+      { wrapper, initialProps: { secret: "first" } },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    rerender({ secret: "second" });
+    await waitFor(() => expect(captured.authorizations).toHaveLength(2));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(captured.authorizations).toEqual(["Bearer first", "Bearer second"]);
+    const keys = cacheKeys(queryClient);
+    expect(keys).toHaveLength(2);
+    // Invalidating the list of a network reaches both.
+    for (const key of keys) {
+      expect(key.slice(0, 4)).toEqual([...queryKeys.webhooks.list(null)]);
+    }
+  });
+
+  it("sends a webhook secret as UTF-8, without the space around it", async () => {
+    const { fetch, captured } = stubFetch({ subscriptions: [] });
+    const { wrapper } = makeHarness(fetch);
+    const { result } = renderHook(
+      () => useWebhooks({ secret: "cl\u00e9 \u5bc6\n" }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    const sent = captured.authorizations[0] ?? "";
+    const bytes = Uint8Array.from(sent, (character) => character.charCodeAt(0));
+    expect(new TextDecoder().decode(bytes)).toBe("Bearer cl\u00e9 \u5bc6");
+  });
+
+  it("sends no Authorization header without a webhook secret", async () => {
+    const { fetch, captured } = stubFetch({ subscriptions: [] });
+    const { wrapper } = makeHarness(fetch);
+    const { result } = renderHook(() => useWebhooks(), { wrapper });
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+
+    expect(captured.authorizations).toEqual([null]);
   });
 
   it("useHostFunctionLogs fetches its path with the query and network key", async () => {

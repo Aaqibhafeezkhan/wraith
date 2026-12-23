@@ -50,10 +50,32 @@ export const queryKeys = {
   },
   webhooks: {
     all: ["wraith", "webhooks"] as const,
-    list: (network?: QueryKeyNetwork) =>
-      ["wraith", "webhooks", "list", network ?? null] as const,
-    deliveries: (id: number, query?: unknown, network?: QueryKeyNetwork) =>
-      ["wraith", "webhooks", "deliveries", network ?? null, id, query] as const,
+    // `scope` is a random name the hooks give a webhook secret, never the
+    // secret. A key without it is a prefix of the keys that have one, so
+    // `list(network)` still matches every list of that network.
+    list: (network?: QueryKeyNetwork, scope?: string) =>
+      [
+        "wraith",
+        "webhooks",
+        "list",
+        network ?? null,
+        ...(scope === undefined ? [] : [scope]),
+      ] as const,
+    deliveries: (
+      id: number,
+      query?: unknown,
+      network?: QueryKeyNetwork,
+      scope?: string,
+    ) =>
+      [
+        "wraith",
+        "webhooks",
+        "deliveries",
+        network ?? null,
+        id,
+        query,
+        ...(scope === undefined ? [] : [scope]),
+      ] as const,
   },
   hostFn: {
     all: ["wraith", "host-fn"] as const,
