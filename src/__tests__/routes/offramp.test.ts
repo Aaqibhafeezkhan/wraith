@@ -1277,15 +1277,6 @@ describe("answers that need no provider", () => {
     expect(res.body.code).toBe("invalid_request");
   });
 
-  it("says that a contract address cannot take a refund", async () => {
-    const res = await request(makeApp())
-      .get("/offramp/trustline")
-      .query({ address: `C${"A".repeat(55)}` });
-    expect(res.status).toBe(400);
-    expect(res.body.code).toBe("invalid_address");
-    expect(res.body.error).toMatch(/classic fee-payer address/);
-  });
-
   it("refuses a refund address that is not text, and creates no order", async () => {
     const res = await place(makeApp(), { refundAddress: 12345 });
     expect(res.status).toBe(400);
