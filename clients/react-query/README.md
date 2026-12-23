@@ -76,6 +76,17 @@ One hook per read endpoint this client covers:
 | Webhooks  | `useWebhookDeliveries`                                                          | `GET /webhooks/{id}/deliveries`     |
 | Host fns  | `useHostFunctionLogs`                                                           | `GET /host-fn/{contractId}`         |
 | Status    | `useStatus`                                                                     | `GET /status`                       |
+| Offramp   | `useOfframpAvailability`                                                        | `GET /offramp/availability`         |
+| Offramp   | `useOfframpRate`                                                                | `GET /offramp/rate`                 |
+| Offramp   | `useOfframpTrustline`                                                           | `GET /offramp/trustline`            |
+| Offramp   | `useVerifyBank` (mutation)                                                      | `POST /offramp/verify-bank`         |
+| Offramp   | `useCreateOfframpOrder` (mutation)                                              | `POST /offramp/orders`              |
+| Offramp   | `useOfframpOrder`                                                               | `GET /offramp/orders/{orderId}`     |
+| Fees      | `useFees`                                                                       | `GET /fees`                         |
+| Search    | `useSearch`                                                                     | `GET /search`                       |
+| Candles   | `useCandles`                                                                    | `GET /candles/{bucket}/{contractId}` |
+| NGN       | `useNgnCustomerStatus`                                                          | `GET /ngn/customers/status`         |
+| NGN       | `useNgnDataBundles`                                                             | `GET /ngn/bills/data-bundles`       |
 
 Each hook takes its path params, an optional typed `query` object, and an
 optional React Query `options` object (`useTransactionTransfers` and
@@ -118,6 +129,32 @@ Invalidating `queryKeys.<resource>.all` clears that resource on every
 network. When building a leaf key by hand with the `queryKeys` factory, pass
 the network the hook would resolve to (its `query.network`, else the
 client's default) as the last argument.
+
+## Cash-out (offramp), and its bearer token
+
+Creating an order is a **mutation**, never a query — a retried create is a
+second payout request. The response carries `accessToken`, returned only once
+(a replay issues a fresh one and retires the old). Reading the order back needs
+it:
+
+```tsx
+const create = useCreateOfframpOrder();
+const { id, accessToken } = await create.mutateAsync({
+  amountNGN: 74_000,
+  bankAccount: "0123456789",
+  bankCode: "044",
+  bankName: "Example Bank",
+  accountName: "Ada Example",
+  walletAddress: "GUSER…",
+  idempotencyKey: "a-key-you-keep-for-retries",
+});
+
+const order = useOfframpOrder(id, accessToken);
+```
+
+`useOfframpOrder` sends the token as `Authorization: Bearer …`; the API answers
+401 without it. The token is deliberately not part of the React Query key, so
+it does not end up in devtools or a persisted cache.
 
 ## Coverage
 

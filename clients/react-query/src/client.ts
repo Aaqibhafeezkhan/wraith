@@ -1,4 +1,5 @@
 import createFetchClient, { type Client } from "openapi-fetch";
+import type { CandlesPaths } from "./candles";
 import type { paths } from "./schema";
 
 /** A Stellar network the Wraith API can read from. */
@@ -26,8 +27,11 @@ export interface WraithClientOptions {
  * A typed openapi-fetch client bound to the Wraith OpenAPI spec, carrying the
  * default network it was created with (if any) so hooks can scope their
  * cache keys to it.
+ *
+ * `CandlesPaths` is intersected in because `/candles` is only registered in the
+ * spec on OHLC-enabled deployments; see `./candles.ts`.
  */
-export type WraithClient = Client<paths> & {
+export type WraithClient = Client<paths & CandlesPaths> & {
   /** The default network sent with each request, if one was configured. */
   readonly network?: WraithNetwork;
 };
@@ -67,7 +71,7 @@ export function createWraithClient(options: WraithClientOptions): WraithClient {
   const network = networkOption ?? headerNetwork;
   if (network !== undefined) resolvedHeaders["X-Network"] = network;
 
-  const client = createFetchClient<paths>({
+  const client = createFetchClient<paths & CandlesPaths>({
     baseUrl: baseUrl.replace(/\/$/, ""),
     headers: resolvedHeaders,
     // A list goes out as one comma-separated value: `eventType=transfer,mint`.
