@@ -66,6 +66,7 @@ import {
   type OnrampCoin,
 } from "../linq/onramp";
 import { getBillStatus, listDataBundles, payBill, type BillCategory, type BillCoin } from "../linq/bills";
+import { MAX_REQUESTS_RANGE, WINDOW_MS_RANGE, readLimitEnv } from "../utils/env";
 import { findNgnOrder, recordNgnOrder } from "../linq/ngnOrders";
 
 function isConfigured(): boolean {
@@ -459,8 +460,8 @@ function createLookupLimiter(): RateLimitRequestHandler {
  */
 function createProvisionLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.NGN_PROVISION_WINDOW_MS ?? "600000", 10),
-    limit: parseInt(process.env.NGN_PROVISION_MAX ?? "10", 10),
+    windowMs: readLimitEnv("NGN_PROVISION_WINDOW_MS", { defaultValue: 600_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("NGN_PROVISION_MAX", { defaultValue: 10, ...MAX_REQUESTS_RANGE }),
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: false,
@@ -489,8 +490,8 @@ function createProvisionLimiter(): RateLimitRequestHandler {
  */
 function createProvisionRefLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.NGN_PROVISION_REF_WINDOW_MS ?? "600000", 10),
-    limit: parseInt(process.env.NGN_PROVISION_REF_MAX ?? "3", 10),
+    windowMs: readLimitEnv("NGN_PROVISION_REF_WINDOW_MS", { defaultValue: 600_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("NGN_PROVISION_REF_MAX", { defaultValue: 3, ...MAX_REQUESTS_RANGE }),
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: false,
@@ -523,8 +524,8 @@ function createProvisionRefLimiter(): RateLimitRequestHandler {
  */
 function createKycLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.NGN_KYC_WINDOW_MS ?? "1800000", 10),
-    limit: parseInt(process.env.NGN_KYC_MAX ?? "5", 10),
+    windowMs: readLimitEnv("NGN_KYC_WINDOW_MS", { defaultValue: 1_800_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("NGN_KYC_MAX", { defaultValue: 5, ...MAX_REQUESTS_RANGE }),
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: false,
@@ -548,8 +549,8 @@ function createKycLimiter(): RateLimitRequestHandler {
  */
 function createKycRefLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.NGN_KYC_REF_WINDOW_MS ?? "1800000", 10),
-    limit: parseInt(process.env.NGN_KYC_REF_MAX ?? "2", 10),
+    windowMs: readLimitEnv("NGN_KYC_REF_WINDOW_MS", { defaultValue: 1_800_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("NGN_KYC_REF_MAX", { defaultValue: 2, ...MAX_REQUESTS_RANGE }),
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: false,
@@ -583,8 +584,8 @@ function createKycRefLimiter(): RateLimitRequestHandler {
  */
 function createOrdersLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.NGN_ORDERS_WINDOW_MS ?? "900000", 10),
-    limit: parseInt(process.env.NGN_ORDERS_MAX ?? "20", 10),
+    windowMs: readLimitEnv("NGN_ORDERS_WINDOW_MS", { defaultValue: 900_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("NGN_ORDERS_MAX", { defaultValue: 20, ...MAX_REQUESTS_RANGE }),
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: false,
@@ -609,8 +610,8 @@ function createOrdersLimiter(): RateLimitRequestHandler {
  */
 function createOrdersRefLimiter(): RateLimitRequestHandler {
   return rateLimit({
-    windowMs: parseInt(process.env.NGN_ORDERS_REF_WINDOW_MS ?? "900000", 10),
-    limit: parseInt(process.env.NGN_ORDERS_REF_MAX ?? "5", 10),
+    windowMs: readLimitEnv("NGN_ORDERS_REF_WINDOW_MS", { defaultValue: 900_000, ...WINDOW_MS_RANGE }),
+    limit: readLimitEnv("NGN_ORDERS_REF_MAX", { defaultValue: 5, ...MAX_REQUESTS_RANGE }),
     standardHeaders: true,
     legacyHeaders: false,
     skipSuccessfulRequests: false,

@@ -9,6 +9,7 @@ import { getLatestLedger } from "../rpc";
 import { getLastIndexedLedger } from "../db";
 import { isIndexerStopped } from "../indexer";
 import { getRoutePattern } from "../routePatterns";
+import { WINDOW_MS_RANGE, readLimitEnv } from "../utils/env";
 
 // ─── RPC Health Check Cache ───────────────────────────────────────────────
 // Keyed by network (#163): one cache entry would let a healthy testnet RPC
@@ -68,8 +69,8 @@ export async function checkRpcHealth(network?: Network): Promise<boolean> {
 // ─── Rate limiting ─────────────────────────────────────────────────────────
 // Skip rate limiting in test environment to avoid 429 errors during tests
 export const limiter = rateLimit({
-  windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS ?? "60000", 10),
-  max: parseInt(process.env.RATE_LIMIT_MAX ?? "60", 10),
+  windowMs: readLimitEnv("RATE_LIMIT_WINDOW_MS", { defaultValue: 60_000, ...WINDOW_MS_RANGE }),
+  max: readLimitEnv("RATE_LIMIT_MAX", { defaultValue: 60, min: 0, max: 1_000_000 }),
   standardHeaders: true,
   legacyHeaders: false,
   // `veil_rate_limited`, not `rate_limited`: this is our limiter, and a rail

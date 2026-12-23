@@ -19,11 +19,19 @@ import { createSystemRouter } from "../routes/system";
 import { createTransfersRouter } from "../routes/transfers";
 import { createContractsRouter } from "../routes/contracts";
 import { cacheMiddleware } from "../cache/redis";
+import { readLimitEnv } from "../utils/env";
 
 // ─── Response cache (opt-in via CACHE_ENABLED) ─────────────────────────────
 // Per-route TTLs: popular-asset rollups tolerate more staleness than search.
-const POPULAR_CACHE_TTL_MS = parseInt(process.env.CACHE_TTL_POPULAR_MS ?? "60000", 10);
-const SEARCH_CACHE_TTL_MS = parseInt(process.env.CACHE_TTL_SEARCH_MS ?? "15000", 10);
+const CACHE_TTL_RANGE = { min: 1, max: 86_400_000 } as const;
+const POPULAR_CACHE_TTL_MS = readLimitEnv("CACHE_TTL_POPULAR_MS", {
+  defaultValue: 60_000,
+  ...CACHE_TTL_RANGE,
+});
+const SEARCH_CACHE_TTL_MS = readLimitEnv("CACHE_TTL_SEARCH_MS", {
+  defaultValue: 15_000,
+  ...CACHE_TTL_RANGE,
+});
 
 export interface RawBodyRouters {
   linqRouter: Router;

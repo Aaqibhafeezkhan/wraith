@@ -21,7 +21,7 @@ function environmentReads(): Set<string> {
   const names = new Set<string>();
   const staticRead = /\b(?:process\.)?env\.([A-Z][A-Z0-9_]*)|\bprocess\.env\[\s*["']([A-Z][A-Z0-9_]*)["']\s*\]/g;
   const dynamicNetworkRead = /\bprocess\.env\[\s*`([A-Z][A-Z0-9_]*)\$\{/g;
-  const namedRead = /readPositiveInt\(\s*["']([A-Z][A-Z0-9_]*)["']/g;
+  const namedRead = /(?:readPositiveInt|readLimitEnv)\(\s*["']([A-Z][A-Z0-9_]*)["']/g;
 
   for (const file of sourceFiles(sourceRoot)) {
     const source = readFileSync(file, "utf8");

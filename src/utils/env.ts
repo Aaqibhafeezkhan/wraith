@@ -9,6 +9,8 @@ export interface ReadIntEnvOptions {
   env?: NodeJS.ProcessEnv;
   /** Warning logger (defaults to `console.warn`). */
   warn?: (message: string) => void;
+  /** Leave the value out of the warning and give only the name. */
+  hideValue?: boolean;
 }
 
 function describeBounds(min?: number, max?: number): string {
@@ -38,6 +40,7 @@ export function readIntEnv(name: string, options: ReadIntEnvOptions): number {
     max,
     env = process.env,
     warn = console.warn,
+    hideValue = false,
   } = options;
 
   const raw = env[name];
@@ -45,10 +48,11 @@ export function readIntEnv(name: string, options: ReadIntEnvOptions): number {
     return defaultValue;
   }
 
+  const setting = hideValue ? name : `${name}=${JSON.stringify(raw)}`;
   const trimmed = raw.trim();
   if (!/^-?\d+$/.test(trimmed)) {
     warn(
-      `[env] Invalid ${name}=${JSON.stringify(raw)} (expected ${describeBounds(min, max)}); using default ${defaultValue}.`,
+      `[env] Invalid ${setting} (expected ${describeBounds(min, max)}); using default ${defaultValue}.`,
     );
     return defaultValue;
   }
@@ -60,12 +64,47 @@ export function readIntEnv(name: string, options: ReadIntEnvOptions): number {
     (max !== undefined && parsed > max)
   ) {
     warn(
-      `[env] Out-of-range ${name}=${JSON.stringify(raw)} (expected ${describeBounds(min, max)}); using default ${defaultValue}.`,
+      `[env] Out-of-range ${setting} (expected ${describeBounds(min, max)}); using default ${defaultValue}.`,
     );
     return defaultValue;
   }
 
   return parsed;
+}
+
+/** A time window: one second to one day, in milliseconds. */
+export const WINDOW_MS_RANGE = { min: 1_000, max: 86_400_000 } as const;
+
+/** How many requests a window lets through. `0` lets none through. */
+export const MAX_REQUESTS_RANGE = { min: 0, max: 10_000 } as const;
+
+export interface ReadLimitEnvOptions {
+  /** Used when the setting is missing, empty or wrong. */
+  defaultValue: number;
+  /** Lowest value that makes sense (inclusive). */
+  min: number;
+  /** Highest value that makes sense (inclusive). */
+  max: number;
+  /** Environment object to read from (defaults to `process.env`). */
+  env?: NodeJS.ProcessEnv;
+  /** Warning logger (defaults to `console.warn`). */
+  warn?: (message: string) => void;
+}
+
+/**
+ * Read a limit, a window or another number the service depends on.
+ *
+ * It always gives a whole number from `min` to `max`, never `NaN`. That matters
+ * most for `express-rate-limit`: it refuses a request when `hits > limit`, which
+ * is never true for `NaN`, and a window of `NaN` milliseconds ends at once.
+ *
+ * A missing setting is normal and gives the default. An empty or wrong one gives
+ * the default and one warning with the name of the setting, never its value.
+ * Call it where the limiter is built, not on each request, so that a mistake is
+ * one line in the log.
+ */
+export function readLimitEnv(name: string, options: ReadLimitEnvOptions): number {
+  return readIntEnv(name, { ...options, hideValue: true });
 }
 
 /** Node fires a timer after 1 ms when its delay does not fit in 32 bits. */
