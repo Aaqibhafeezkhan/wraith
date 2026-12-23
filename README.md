@@ -1776,3 +1776,13 @@ npx @veil/wraith-cli webhooks create https://your-app.com/webhook --events trans
 # Delete a webhook registration
 npx @veil/wraith-cli webhooks delete <webhook-id>
 ```
+
+***
+
+## References
+
+- [Stellar RPC](https://developers.stellar.org/network/soroban-rpc/methods/getEvents) [`getEvents`](https://developers.stellar.org/network/soroban-rpc/methods/getEvents)
+- [CAP-67 Unified Token Events](https://github.com/stellar/stellar-protocol/discussions/1553)
+- [SEP-41 Token Interface](https://stellar.org/protocol/sep-41)
+- [Token Transfer Processor](https://developers.stellar.org/docs/data/indexers/build-your-own/processors/token-transfer-processor)
+- [Galexie — Ledger Data Lake](https://developers.stellar.org/docs/data/indexers)

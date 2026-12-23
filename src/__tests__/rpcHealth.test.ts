@@ -182,13 +182,13 @@ describe("RPC health check transport cases (#323)", () => {
 
   it("total failure via withRetry: defined result, metrics, no credential in logs or thrown error", async () => {
     handler = respond(503, JSON.stringify({ error: "down" }));
-    const err = await withRetry(() => getLatestLedger("testnet"), 3, 1).catch(
+    const err = await withRetry(() => getLatestLedger("testnet"), "testnet", 3, 1).catch(
       (e: Error) => e
     );
     expect(err).toBeInstanceOf(Error);
     const metricsText = await registry.metrics();
-    expect(metricsText).toMatch(/rpc_errors_total\{outcome="retry"\}\s+2/);
-    expect(metricsText).toMatch(/rpc_errors_total\{outcome="exhausted"\}\s+1/);
+    expect(metricsText).toMatch(/rpc_errors_total\{network="testnet",outcome="retry"\}\s+2/);
+    expect(metricsText).toMatch(/rpc_errors_total\{network="testnet",outcome="exhausted"\}\s+1/);
     expectNoCredentialLeak((err as Error).message);
   });
 
@@ -208,7 +208,7 @@ describe("RPC health check transport cases (#323)", () => {
       Promise.reject(
         new Error(`POST ${rpcUrl} failed: connect ECONNREFUSED 127.0.0.1`)
       );
-    const err = await withRetry(leaky, 2, 1).catch((e: Error) => e);
+    const err = await withRetry(leaky, "testnet", 2, 1).catch((e: Error) => e);
     expect(err).toBeInstanceOf(Error);
     expectNoCredentialLeak((err as Error).message);
     // The useful part of the message survives redaction.

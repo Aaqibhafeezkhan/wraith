@@ -300,20 +300,10 @@ export async function getLatestLedger(network?: Network): Promise<number> {
 // ─── Exponential back-off retry ───────────────────────────────────────────────
 export async function withRetry<T>(
   fn: () => Promise<T>,
-  networkOrMaxAttempts: Network | number = resolveNetwork(),
-  maxAttemptsOrBaseDelay: number = 5,
+  network: Network,
+  maxAttempts = 5,
   baseDelayMs = 1_000
 ): Promise<T> {
-  const network = typeof networkOrMaxAttempts === "number"
-    ? resolveNetwork()
-    : networkOrMaxAttempts;
-  const maxAttempts = typeof networkOrMaxAttempts === "number"
-    ? networkOrMaxAttempts
-    : maxAttemptsOrBaseDelay;
-  if (typeof networkOrMaxAttempts === "number") {
-    baseDelayMs = maxAttemptsOrBaseDelay;
-  }
-
   let attempt = 0;
   while (true) {
     try {

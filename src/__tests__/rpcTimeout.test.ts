@@ -138,15 +138,15 @@ describe("RPC timeout configuration (#370)", () => {
 
       const startTime = Date.now();
       await expect(
-        withRetry(() => client.getLatestLedger(), 2, 20)
+        withRetry(() => client.getLatestLedger(), "testnet", 2, 20)
       ).rejects.toThrow(/timeout of 100ms exceeded|ECONNABORTED/i);
       const elapsed = Date.now() - startTime;
 
       expect(elapsed).toBeGreaterThanOrEqual(180);
 
       const metricsText = await registry.metrics();
-      expect(metricsText).toMatch(/rpc_errors_total\{outcome="retry"\}\s+1/);
-      expect(metricsText).toMatch(/rpc_errors_total\{outcome="exhausted"\}\s+1/);
+      expect(metricsText).toMatch(/rpc_errors_total\{network="testnet",outcome="retry"\}\s+1/);
+      expect(metricsText).toMatch(/rpc_errors_total\{network="testnet",outcome="exhausted"\}\s+1/);
 
       warnSpy.mockRestore();
     });
