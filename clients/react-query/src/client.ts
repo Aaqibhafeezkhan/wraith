@@ -70,6 +70,12 @@ export function createWraithClient(options: WraithClientOptions): WraithClient {
   const client = createFetchClient<paths>({
     baseUrl: baseUrl.replace(/\/$/, ""),
     headers: resolvedHeaders,
+    // A list goes out as one comma-separated value: `eventType=transfer,mint`.
+    // The openapi-fetch default repeats the key (`eventType=transfer&eventType=mint`),
+    // and for a repeated key the API keeps only the first value, so every
+    // event type after the first was dropped without an error. The same holds
+    // for `$select`.
+    querySerializer: { array: { style: "form", explode: false } },
     ...(fetchImpl ? { fetch: fetchImpl } : {}),
   });
   return Object.assign(client, { network });

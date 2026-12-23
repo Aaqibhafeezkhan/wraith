@@ -16,5 +16,5 @@ labels: ["good first issue", "help wanted"]
 
 ## Getting started
 1. Fork and clone
-2. Read [CONTRIBUTING.md](../../CONTRIBUTING.md)
+2. Read [CONTRIBUTING.md](https://github.com/gloam-labs/wraith/blob/main/CONTRIBUTING.md)
 3. Comment on this issue before starting

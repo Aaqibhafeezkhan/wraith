@@ -1,6 +1,6 @@
 import { rpc as RPC, xdr, scValToNative, Contract, TransactionBuilder, Account, Networks } from "@stellar/stellar-sdk";
 import { resolveNetwork, currentNetwork, type Network } from "./network";
-import { recordRpcError, recordSkippedLedger } from "./metrics";
+import { recordChainTip, recordRpcError, recordSkippedLedger } from "./metrics";
 
 // ─── Network config ───────────────────────────────────────────────────────────
 const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
@@ -286,9 +286,11 @@ export async function fetchEvents(
 
 // ─── Network tip helper ───────────────────────────────────────────────────────
 export async function getLatestLedger(network?: Network): Promise<number> {
-  const rpc = getRpc(network);
+  const net = resolveNetwork(network);
+  const rpc = getRpc(net);
   try {
     const resp = await rpc.getLatestLedger();
+    recordChainTip(net, resp.sequence);
     return resp.sequence;
   } catch (err) {
     throw sanitizeError(err);
@@ -298,6 +300,7 @@ export async function getLatestLedger(network?: Network): Promise<number> {
 // ─── Exponential back-off retry ───────────────────────────────────────────────
 export async function withRetry<T>(
   fn: () => Promise<T>,
+  network: Network,
   maxAttempts = 5,
   baseDelayMs = 1_000
 ): Promise<T> {
@@ -308,10 +311,10 @@ export async function withRetry<T>(
     } catch (err) {
       attempt++;
       if (attempt >= maxAttempts) {
-        recordRpcError("exhausted");
+        recordRpcError(network, "exhausted");
         throw sanitizeError(err);
       }
-      recordRpcError("retry");
+      recordRpcError(network, "retry");
       const delay = baseDelayMs * 2 ** (attempt - 1);
       console.warn(
         `[rpc] Attempt ${attempt} failed — retrying in ${delay}ms…`,

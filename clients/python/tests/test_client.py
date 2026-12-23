@@ -252,19 +252,14 @@ def test_nft_owner_parses_metadata(client):
     responses.add(
         responses.GET,
         f"{BASE}/nfts/owners/CNFT/42",
+        # The shape in openapi.json: contract, token_id, owner, metadata.
         json={
-            "contractId": "CNFT",
-            "tokenId": "42",
+            "contract": "CNFT",
+            "token_id": "42",
             "owner": "GOWNER",
-            "burned": False,
-            "lastTxHash": "cafebabe",
-            "lastLedger": 500,
-            "lastUpdatedAt": "2026-01-02T00:00:00Z",
             "metadata": {
-                "tokenUri": "ipfs://cid/42.json",
                 "name": "Wraith #42",
-                "description": "Forty-two",
-                "image": "ipfs://cid/42.png",
+                "tokenUri": "ipfs://cid/42.json",
             },
         },
         status=200,
@@ -275,11 +270,80 @@ def test_nft_owner_parses_metadata(client):
     assert owner.contract_id == "CNFT"
     assert owner.token_id == "42"
     assert owner.owner == "GOWNER"
-    assert owner.burned is False
-    assert owner.last_ledger == 500
     assert owner.metadata is not None
     assert owner.metadata.name == "Wraith #42"
     assert owner.metadata.token_uri == "ipfs://cid/42.json"
+    assert owner.raw == {
+        "contract": "CNFT",
+        "token_id": "42",
+        "owner": "GOWNER",
+        "metadata": {"name": "Wraith #42", "tokenUri": "ipfs://cid/42.json"},
+    }
+
+
+@responses.activate
+def test_nft_owner_with_null_metadata(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/nfts/owners/CNFT/7",
+        json={"contract": "CNFT", "token_id": "7", "owner": "GOWNER", "metadata": None},
+        status=200,
+    )
+
+    owner = client.nft_owner("CNFT", "7")
+
+    assert owner.contract_id == "CNFT"
+    assert owner.token_id == "7"
+    assert owner.owner == "GOWNER"
+    assert owner.metadata is None
+    assert owner.raw["metadata"] is None
+
+
+@responses.activate
+def test_nft_owner_metadata_with_null_fields(client):
+    # Both keys are always present, and either may be null.
+    responses.add(
+        responses.GET,
+        f"{BASE}/nfts/owners/CNFT/8",
+        json={
+            "contract": "CNFT",
+            "token_id": "8",
+            "owner": "GOWNER",
+            "metadata": {"name": None, "tokenUri": None},
+        },
+        status=200,
+    )
+
+    owner = client.nft_owner("CNFT", "8")
+
+    assert owner.metadata is not None
+    assert owner.metadata.name is None
+    assert owner.metadata.token_uri is None
+
+
+def test_nft_owner_has_only_the_fields_the_api_sends():
+    from dataclasses import fields
+
+    from wraith import NftMetadata, NftOwner
+
+    assert [f.name for f in fields(NftOwner)] == [
+        "contract_id",
+        "token_id",
+        "owner",
+        "metadata",
+        "raw",
+    ]
+    assert [f.name for f in fields(NftMetadata)] == ["token_uri", "name"]
+
+
+def test_nft_owner_does_not_read_the_transfer_route_names():
+    from wraith import NftOwner
+
+    # contractId and tokenId belong to the NFT transfer routes, not to this one.
+    owner = NftOwner.from_dict({"contractId": "CNFT", "tokenId": "42", "owner": "GOWNER"})
+
+    assert owner.contract_id == ""
+    assert owner.token_id == ""
 
 
 @responses.activate
@@ -399,7 +463,103 @@ def test_api_error_raises(client):
         client.incoming_transfers("GBAD")
 
     assert exc.value.status_code == 500
+    assert exc.value.code is None
+    assert exc.value.retry_after is None
     assert "boom" in str(exc.value)
+
+
+@responses.activate
+def test_api_error_with_code(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json={"error": "Unknown network", "code": "invalid_network"},
+        status=400,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 400
+    assert exc.value.code == "invalid_network"
+    assert exc.value.message == "Unknown network"
+    assert exc.value.retry_after is None
+    assert "invalid_network" in str(exc.value)
+
+
+@responses.activate
+def test_api_error_without_code_is_none(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json={"error": "something failed"},
+        status=500,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 500
+    assert exc.value.code is None
+    assert exc.value.message == "something failed"
+    assert exc.value.retry_after is None
+
+
+@responses.activate
+def test_api_error_429_with_retry_after(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json={"error": "Too many requests", "code": "veil_rate_limited"},
+        headers={"Retry-After": "45"},
+        status=429,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 429
+    assert exc.value.code == "veil_rate_limited"
+    assert exc.value.message == "Too many requests"
+    assert exc.value.retry_after == 45
+
+
+@responses.activate
+def test_api_error_html_proxy_page(client):
+    html = "<html><body><h1>502 Bad Gateway</h1></body></html>"
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        body=html,
+        content_type="text/html; charset=utf-8",
+        status=502,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 502
+    assert exc.value.code is None
+    assert exc.value.retry_after is None
+    assert exc.value.message == html
+
+
+@responses.activate
+def test_api_error_json_array_body(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GBAD",
+        json=["unexpected", "error"],
+        status=400,
+    )
+
+    with pytest.raises(WraithAPIError) as exc:
+        client.incoming_transfers("GBAD")
+
+    assert exc.value.status_code == 400
+    assert exc.value.code is None
+    assert exc.value.retry_after is None
+    assert exc.value.message == '["unexpected", "error"]'
 
 
 def test_base_url_required():

@@ -54,7 +54,9 @@ for nft_tx in nft_page.transfers:
     print(nft_tx.contract_id, nft_tx.token_id, nft_tx.to_address)
 
 owner = client.nft_owner("CNFT...", "42")
-print(owner.owner, owner.burned)
+print(owner.contract_id, owner.token_id, owner.owner)
+if owner.metadata is not None:  # None when the token has no stored metadata
+    print(owner.metadata.name, owner.metadata.token_uri)
 
 # Webhook subscriptions & delivery logs
 subs = client.webhooks()
@@ -64,6 +66,15 @@ for sub in subs.subscriptions:
 
 client.close()  # or use the client as a context manager
 ```
+
+## Errors
+
+Non-2xx responses raise `WraithAPIError` with the following attributes:
+
+- `status_code` (`int`) — HTTP status code of the response.
+- `code` (`Optional[str]`) — stable machine-readable `code` from the JSON body (`None` when absent).
+- `message` (`str`) — human-readable `error` from the JSON body, trimmed raw body, or `HTTP <status_code>`.
+- `retry_after` (`Optional[int]`) — seconds from the `Retry-After` header (e.g. on `429`), or `None` when absent.
 
 ## Coverage
 
@@ -91,7 +102,7 @@ that row in the same PR.
 
 Pass `network="testnet"` or `network="mainnet"` to `WraithClient(...)` to set a
 default network for every call, or pass `network=...` to any method to override
-it for that call. The error code the API returns is still dropped (#410).
+it for that call.
 
 All responses are returned as typed dataclasses (`Transfer`, `TransferPage`,
 `AccountSummary`, `AssetHolding`, `PopularAssets`, `PopularAsset`, `Status`,

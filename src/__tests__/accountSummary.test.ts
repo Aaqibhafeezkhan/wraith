@@ -245,4 +245,50 @@ describe("GET /accounts/:address/summary", () => {
     expect(res.body.assets[0].displayNet).toBe("-0.0000500");
     expect(accountSummaryResponseSchema.safeParse(res.body).success).toBe(true);
   });
+
+  it("returns 400 for an invalid address on /accounts/:address/summary", async () => {
+    const callsBefore = getAccountSummary.mock.calls.length;
+
+    const res = await supertest(app).get("/accounts/hello/summary");
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Invalid Stellar address");
+    expect(getAccountSummary.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("returns 400 for an invalid address on /accounts/:address/transfers", async () => {
+    const { queryAllTransfers } = require("../db");
+    const callsBefore = queryAllTransfers.mock.calls.length;
+
+    const res = await supertest(app).get("/accounts/hello/transfers");
+
+    expect(res.status).toBe(400);
+    expect(res.body.error).toBe("Invalid Stellar address");
+    expect(queryAllTransfers.mock.calls.length).toBe(callsBefore);
+  });
+
+  it("accepts every address kind the indexer stores on account routes", async () => {
+    const { queryAllTransfers } = require("../db");
+    const addressKinds = [
+      "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+      "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+      "MAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB5IG",
+      "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFMUE",
+      "LAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABLIR",
+    ];
+
+    for (const addr of addressKinds) {
+      getAccountSummary.mockResolvedValueOnce([]);
+      const summaryRes = await supertest(app).get(`/accounts/${addr}/summary`);
+      expect(summaryRes.status).toBe(200);
+      expect(getAccountSummary).toHaveBeenLastCalledWith(addr, undefined, "testnet");
+
+      queryAllTransfers.mockResolvedValueOnce({ total: 0, transfers: [], nextCursor: null });
+      const transfersRes = await supertest(app).get(`/accounts/${addr}/transfers`);
+      expect(transfersRes.status).toBe(200);
+      expect(queryAllTransfers).toHaveBeenLastCalledWith(
+        expect.objectContaining({ address: addr })
+      );
+    }
+  });
 });

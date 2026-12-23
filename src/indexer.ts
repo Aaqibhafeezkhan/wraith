@@ -12,6 +12,7 @@ import {
   lastIndexedLedger,
   ledgersGapTotal,
   recordActiveSource,
+  recordChainTip,
   setIndexerNetworkState,
   type IndexerActiveSource,
   type IndexerNetworkState,
@@ -797,7 +798,8 @@ export async function startIndexer(network?: Network): Promise<void> {
   );
 
   // ── Determine start ledger ──────────────────────────────────────────────────
-  const latestLedger = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
+  const latestLedger = await withRetry(() => loop.sourceSwitcher.getLatestLedger(), net);
+  recordChainTip(net, latestLedger);
   const lookback = resolveRpcMaxLookbackLedgers(net);
 
   // START_LEDGER is per-network too: the same sequence number means a
@@ -852,7 +854,8 @@ export async function startIndexer(network?: Network): Promise<void> {
   // it is gone. Production registers once and never clears.
   while (loops.get(net) === loop && !loop.stopped) {
     try {
-      const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
+      const tip = await withRetry(() => loop.sourceSwitcher.getLatestLedger(), net);
+      recordChainTip(net, tip);
       const target = tip - TIP_LAG;
 
       if (currentLedger >= target) {

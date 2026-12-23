@@ -10,6 +10,7 @@ import { z } from "zod";
 import { StrKey } from "@stellar/stellar-sdk";
 import { requestNetwork } from "../middleware/network";
 import { parseOr400 } from "../openapi/validation";
+import { optionalAddressQuerySchema } from "../openapi/schemas";
 import type { Network } from "../network";
 import { getCachedTokenDecimals } from "../tokenCache";
 
@@ -41,7 +42,7 @@ const EVENT_TYPES = ["transfer", "mint", "burn", "clawback"];
 // ── Query-param schema ────────────────────────────────────────────────────────
 // Exported so the OpenAPI build can reference it.
 export const exportQuerySchema = z.object({
-  address:    z.string().trim().optional(),
+  address:    optionalAddressQuerySchema(),
   contractId: z.string().trim().optional(),
   // Same filter as contractId, under the name the JSON transfer routes use.
   // Checked, because a key Zod does not know is dropped: before this was here,

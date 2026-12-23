@@ -5,7 +5,7 @@ import { randomUUID } from "crypto";
 import { createApp } from "./api";
 import { startAllIndexers } from "./indexer";
 import { prisma } from "./db";
-import { attachWebSocketServer } from "./ws";
+import { attachWebSocketServer, type WebSocketServerHandle } from "./ws";
 import { attachGraphQLSubscriptions, SUBSCRIPTIONS_PATH } from "./graphql/subscriptions";
 import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
@@ -296,6 +296,9 @@ async function main() {
   let stopOhlcRefreshWorker: (() => void) | undefined;
   let stopStuckOrdersGauge: (() => void) | undefined;
   let stopWebhookWorker: (() => void) | undefined;
+  // Assigned when the WS server is attached below; declared here so shutdown
+  // (registered before the HTTP server exists) can stop its heartbeat.
+  let wsHandle: WebSocketServerHandle | undefined;
   // Declared before the shutdown handler, not where it is started further
   // down: a signal that arrives in between would otherwise hit a variable that
   // does not exist yet, and the handler would throw instead of shutting down.
@@ -304,6 +307,7 @@ async function main() {
   const shutdown = async (signal: string) => {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
     stopWebhookWorker?.();
+    wsHandle?.close();
     stopOhlcRefreshWorker?.();
     stopStuckOrdersGauge?.();
     pushScheduler?.stop();
@@ -319,7 +323,7 @@ async function main() {
   const server = http.createServer(app);
 
   // Attach WebSocket upgrade handler — clients connect to /subscribe/:address
-  attachWebSocketServer(server);
+  wsHandle = attachWebSocketServer(server);
 
   // Attach GraphQL subscriptions — clients connect to /graphql/subscriptions
   attachGraphQLSubscriptions(server);

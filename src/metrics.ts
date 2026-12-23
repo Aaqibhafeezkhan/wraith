@@ -364,7 +364,7 @@ export const tokenMetadataLookupsTotal = new Counter({
 export const rpcErrorsTotal = new Counter({
   name: "rpc_errors_total",
   help: "Failed RPC attempts (each retry counts separately)",
-  labelNames: ["outcome"] as const,
+  labelNames: ["network", "outcome"] as const,
   registers: [registry],
 });
 
@@ -719,6 +719,22 @@ export function setIndexerNetworkState(network: Network, state: IndexerNetworkSt
 }
 
 /**
+ * Webhook `amountNGN` values discarded at the router.
+ *
+ * The event's status is still applied when this fires, so this counts lost
+ * amounts, not lost events. `reason` is one of two fixed values: `implausible`
+ * (a number outside the band) or `unparseable` (neither a number nor a decimal
+ * string). Never an order id, the amount or the raw field, for the same reason
+ * as {@link moneyFailuresTotal}.
+ */
+export const webhookAmountSkippedTotal = new Counter({
+  name: "webhook_amount_skipped_total",
+  help: "Webhook amountNGN values discarded; the event's status was still applied",
+  labelNames: ["reason"] as const,
+  registers: [registry],
+});
+
+/**
  * The highest ledger the indexer has committed, per network.
  *
  * A gauge, not a counter: it is a position, and comparing it against the chain
@@ -816,6 +832,19 @@ export function initPruneMetrics(networks: readonly Network[]): void {
 }
 
 /**
+ * The latest ledger reported by a successful chain tip read, per network.
+ *
+ * This gauge is set from RPC and fallback-source polling so lag can be
+ * calculated as `chain_tip_ledger - last_indexed_ledger`.
+ */
+export const chainTipLedger = new Gauge({
+  name: "chain_tip_ledger",
+  help: "Latest chain tip ledger sequence observed, per network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
  * Wall-clock duration of instrumented database operations.
  *
  * Buckets run from 5ms to 10s: below 5ms nothing here is worth alerting on,
@@ -879,8 +908,13 @@ export function recordDbFallback(): void {
 }
 
 /** Record one failed RPC attempt. `outcome` distinguishes a retry from a give-up. */
-export function recordRpcError(outcome: "retry" | "exhausted"): void {
-  rpcErrorsTotal.inc({ outcome });
+export function recordRpcError(network: Network, outcome: "retry" | "exhausted"): void {
+  rpcErrorsTotal.inc({ network, outcome });
+}
+
+/** Record a successful chain tip read for one network. */
+export function recordChainTip(network: Network, ledger: number): void {
+  chainTipLedger.set({ network }, ledger);
 }
 
 /**

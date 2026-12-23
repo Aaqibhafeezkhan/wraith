@@ -42,17 +42,31 @@ func TestTransfers(t *testing.T) {
 		if r.URL.Query().Get("offset") != "0" {
 			t.Errorf("offset = %q, want 0", r.URL.Query().Get("offset"))
 		}
+		if r.URL.Query().Get("includeTotal") != "true" {
+			t.Errorf("includeTotal not set")
+		}
 		w.Header().Set("content-type", "application/json")
-		_, _ = w.Write([]byte(`{"total":0,"limit":50,"offset":0,"nextCursor":null,"transfers":[]}`))
+		// Real API shape: hasMore always present; total present (here 0)
+		// only because includeTotal=true was requested.
+		_, _ = w.Write([]byte(`{"hasMore":false,"total":0,"limit":50,"offset":0,"nextCursor":null,"transfers":[]}`))
 	}))
 	defer srv.Close()
 
 	c := accounts.New(wraith.New(srv.URL))
-	page, err := c.Transfers(context.Background(), "GABC", &transfers.ListParams{Offset: wraith.IntPtr(0)})
+	page, err := c.Transfers(context.Background(), "GABC", &transfers.ListParams{Offset: wraith.IntPtr(0), IncludeTotal: true})
 	if err != nil {
 		t.Fatalf("Transfers: %v", err)
 	}
 	if page.Limit != 50 {
 		t.Errorf("limit = %d, want 50", page.Limit)
+	}
+	if page.HasMore {
+		t.Errorf("hasMore = true, want false")
+	}
+	if page.Total == nil || *page.Total != 0 {
+		t.Errorf("total = %v, want pointer to 0", page.Total)
+	}
+	if page.NextCursor != nil {
+		t.Errorf("nextCursor = %v, want nil", page.NextCursor)
 	}
 }

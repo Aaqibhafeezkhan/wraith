@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   ALICE,
   BOB,
+  CAROL,
   CONTRACT_A,
   CONTRACT_B,
   MULTI_EVENT_TX_HASH,
@@ -107,7 +108,7 @@ describe("Wraith integration API", () => {
 
     expect(body.total).toBe(2);
     expect(body.transfers.map((transfer: { toAddress: string }) => transfer.toAddress)).toEqual([
-      "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF",
+      CAROL,
       ALICE,
     ]);
   });

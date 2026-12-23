@@ -95,7 +95,7 @@ STELLAR_NETWORK="mainnet"
 SOROBAN_RPC_URL_MAINNET="https://mainnet.stellar.validationcloud.io/v1/<YOUR_API_KEY>"
 
 # Strongly recommended on mainnet: filter to specific contracts to reduce load
-SAC_CONTRACT_IDS="CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM,CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBD2KM"
+SAC_CONTRACT_IDS="CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM,CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4"
 START_LEDGER=
 PORT=3000
 ```
@@ -167,7 +167,7 @@ Expected response:
       "id": 1,
       "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
       "eventType": "transfer",
-      "fromAddress": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF",
+      "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGWF",
       "toAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
       "amount": "10000000",
       "displayAmount": "1.0000000",
@@ -178,15 +178,15 @@ Expected response:
     },
     {
       "id": 2,
-      "contractId": "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBD2KM",
+      "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
       "eventType": "transfer",
-      "fromAddress": "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF",
+      "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGO6V",
       "toAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
       "amount": "40000000",
       "displayAmount": "4.0000000",
       "ledger": 2004,
       "ledgerClosedAt": "2025-02-01T00:00:00.000Z",
-      "txHash": "txhash-integration-multi",
+      "txHash": "e6a506f95d3cd66a8ab3c0fbb9b47ab4a5d4ed35fb401c202a18a8c3d3231faa",
       "eventId": "integration-004"
     }
   ]
@@ -440,15 +440,15 @@ console.log(data);
 //   "transfers": [
 //     {
 //       "id": 4,
-//       "contractId": "CBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBD2KM",
+//       "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAFCT4",
 //       "eventType": "transfer",
-//       "fromAddress": "GCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCWWHF",
+//       "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAGO6V",
 //       "toAddress":   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
 //       "amount":        "40000000",
 //       "displayAmount": "4.0000000",
 //       "ledger": 2004,
 //       "ledgerClosedAt": "2025-02-01T00:00:00.000Z",
-//       "txHash": "txhash-integration-multi",
+//       "txHash": "e6a506f95d3cd66a8ab3c0fbb9b47ab4a5d4ed35fb401c202a18a8c3d3231faa",
 //       "eventId": "integration-004"
 //     },
 //     {
@@ -468,7 +468,7 @@ console.log(data);
 //       "id": 1,
 //       "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
 //       "eventType": "transfer",
-//       "fromAddress": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF",
+//       "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGWF",
 //       "toAddress":   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
 //       "amount":        "10000000",
 //       "displayAmount": "1.0000000",
@@ -521,7 +521,7 @@ console.log(data);
 //       "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
 //       "eventType": "transfer",
 //       "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
-//       "toAddress":   "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF",
+//       "toAddress":   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGWF",
 //       "amount":        "5000000",
 //       "displayAmount": "0.5000000",
 //       "ledger": 2003,
@@ -548,7 +548,7 @@ console.log(data);
 //       "id": 1,
 //       "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
 //       "eventType": "transfer",
-//       "fromAddress": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF",
+//       "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGWF",
 //       "toAddress":   "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
 //       "amount":        "10000000",
 //       "displayAmount": "1.0000000",
@@ -724,6 +724,17 @@ un-enabled selector is closed with code `1008` and the reason, rather than left
 open delivering nothing. GraphQL subscriptions work the same way on
 `/graphql/subscriptions`, with an optional per-subscription `network:` argument.
 
+A plain-WebSocket subscriber that stops reading is not buffered forever: once
+its send buffer passes the server's limit it is closed with code `1013` (try
+again later) and counted in
+`wraith_ws_slow_subscribers_total{reason="buffer_exceeded"}`. Nothing is
+silently dropped on a socket that stays open, so on a `1013` close — or any
+unexpected disconnect — reconnect and re-read history over REST to fill the
+gap before trusting the live stream again. The server also pings every
+subscriber every `WS_HEARTBEAT_INTERVAL_MS` (default `30000`, minimum `1000`;
+smaller values are clamped up to the minimum) and terminates a socket that
+misses a pong, which is how half-open connections are reaped.
+
 ***
 
 ### `GET /status`
@@ -818,21 +829,27 @@ transfers_stored_total{network="mainnet",type="host_fn"} 182802
 # TYPE events_skipped_total counter
 events_skipped_total{network="mainnet",reason="unrecognised"} 94100
 events_skipped_total{network="mainnet",reason="malformed"} 0
+# HELP chain_tip_ledger Latest chain tip ledger sequence observed, per network
+# TYPE chain_tip_ledger gauge
+chain_tip_ledger{network="mainnet"} 5842150
 ```
 
 | Metric | Type | Labels | What it says |
 | ------ | ---- | ------ | ------------ |
 | `ledgers_indexed_total` | counter | `network` | Ledgers the indexer has advanced through. A flat `rate()` on a network whose loop should be running means it has stalled. |
 | `transfers_stored_total` | counter | `network`, `type` | Rows persisted, split `fungible` / `nft` / `lp` / `host_fn` — each comes off a distinct parse path and one can break while the others keep working. `host_fn` is the table that once grew to 1 776 MB; its write rate is the number an operator most needs to watch. |
-| `rpc_errors_total` | counter | `outcome` | Failed RPC attempts. `retry` counts attempts `withRetry` absorbed, `exhausted` counts calls that gave up — a degrading endpoint shows up in `retry` long before it fails a call. |
+| `rpc_errors_total` | counter | `network`, `outcome` | Failed RPC attempts. `retry` counts attempts `withRetry` absorbed, `exhausted` counts calls that gave up — a degrading endpoint shows up in `retry` long before it fails a call. |
 | `events_skipped_total` | counter | `network`, `reason` | Events dropped during ingest. `unrecognised` is non-token events (normal background noise); `malformed` is a fungible token event whose structure was invalid; `nft_parse` is an NFT event `parseNftTransferEvent` returned null for; `host_fn` is a host-function log event that threw during parse. All carry `network` so a rising count can be pinned to a chain in a process running multiple networks. |
+| `webhook_amount_skipped_total` | counter | `reason` | Webhook `amountNGN` values discarded. `implausible` is a number outside the accepted band; `unparseable` is neither a number nor a plain decimal string. The event's status is still applied, so this counts lost amounts, not lost events. Any sustained rate means the provider's amount format or scale has changed. |
 | `last_indexed_ledger` | gauge | `network` | Highest committed ledger. Against the chain tip, this is lag. |
+| `chain_tip_ledger` | gauge | `network` | Latest chain tip observed. Compared with `last_indexed_ledger`, it measures indexer lag. |
 | `db_query_duration_seconds` | histogram | `operation` | Duration of instrumented DB operations, failures included. |
 | `http_requests_total` | counter | `method`, `route`, `status` | HTTP requests served. `route` is the full Express route *pattern* (e.g. `/search`, `/offramp/rate`, `/accounts/:address/transfers`), never the raw URL, so addresses and dynamic parameters never become label values; an unmatched request reports `route="unknown"`. |
 | `http_request_duration_seconds` | histogram | `method`, `route` | HTTP latency, 5 ms to 40 s. Labeled by method and full route pattern. No `status` label — the split is rarely worth the extra series. |
 | `provider_request_duration_seconds` | histogram | `provider`, `operation`, `outcome` | Time inside a payment-provider call (Linq), separately from the request. Same unit and buckets as the HTTP histogram: `http_request_duration_seconds - provider_request_duration_seconds` is wraith's own time. `operation` is a fixed list (`offramp_order`, `bill_pay`, …), never a URL. |
 | `xlm_price_fetches_total` | counter | `outcome` | XLM price fetches from Horizon. Every XLM quote and order depends on this call, and it does not go through the provider client, so the provider metrics never saw it fail. `outcome` is one of `success`, `http_error`, `timeout`, `unreachable`, `bad_book` (empty/crossed/non-numeric book, or a non-JSON answer), `out_of_band` (a mid outside the sanity band) — never a URL, never a price. Counted once per fetch, not per caller: concurrent callers share one in-flight fetch and a cached price is not a fetch. Each failure also writes one structured `xlm_price.fetch_failed` log line naming the outcome. |
 | `xlm_price_fetch_duration_seconds` | histogram | `outcome` | Time spent fetching the XLM price, failures included. Same buckets as the HTTP/provider histograms, so a Horizon that is getting slow is visible before it starts hitting the 8 s fetch timeout. |
+| `wraith_ws_slow_subscribers_total` | counter | `reason` | Plain-WebSocket subscribers closed with code `1013` for not reading fast enough. `reason` is a fixed vocabulary (currently `buffer_exceeded`), never a subscriber address. Any increase means some client missed live transfers and must reconnect and re-read history. |
 
 Standard `process_*` and `nodejs_*` metrics are exported alongside these.
 
@@ -924,7 +941,7 @@ curl "http://localhost:3000/transfers/outgoing/GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
 All token events emitted within a transaction.
 
 ```bash
-curl "http://localhost:3000/transfers/tx/txhash-integration-multi"
+curl "http://localhost:3000/transfers/tx/e6a506f95d3cd66a8ab3c0fbb9b47ab4a5d4ed35fb401c202a18a8c3d3231faa"
 ```
 
 ***
@@ -1457,7 +1474,8 @@ run docs:openapi` (and the deployment's network settings).
 | `START_LEDGER`             | *(tip)*       | Ledger to start indexing from. Leave blank to resume from DB state or start near the tip.     |
 | `POLL_INTERVAL_MS`         | `6000`        | Polling interval in ms (\~1 ledger ≈ 6 s)                                                     |
 | `OHLC_REFRESH_INTERVAL_MS` | disabled | Enables the candles read route and worker with a positive integer interval in ms (max 2147483647). Requires working single-network OHLC aggregates. Invalid, unset, `0`, or `SKIP_INDEXER=true` disables both. |
-| `CONTRACT_IDS`             | *(all)*       | Comma-separated token contract IDs to watch. Empty = watch all (very heavy on mainnet)        |
+| `SAC_CONTRACT_IDS`         | testnet: the native XLM contract; mainnet: *(none)* | Comma-separated token (Stellar Asset Contract) IDs to watch. Read in this order, and the first one that is not empty wins: `SAC_CONTRACT_IDS_TESTNET` / `SAC_CONTRACT_IDS_MAINNET` (for that network only), then `SAC_CONTRACT_IDS`, then `CONTRACT_IDS` (the old alias, still read). When all of them are empty, testnet watches its native XLM contract, `CDLZFC3SYJYDZT7K67VZ75HPJVIEUVNIXF47ZG2FB2RMQQVU2HHGCYSC`, and mainnet watches no token contract. Empty never means "every contract": a network with no contract to watch at all (no SAC, NFT, LP pool or stealth announcer ID) is not started, and `/status` says why. To index XLM on mainnet, name `CAS3J7GYLGXMF6TDJBBYYSE3HQ6BBSMLNUQ34T6TZMYMW2EVH34XOWMA` in `SAC_CONTRACT_IDS_MAINNET`; it emits about 720,000 events an hour, see [docs/DEPLOY_MAINNET.md](docs/DEPLOY_MAINNET.md#4-environment-variables-matrix) for the reason it is not a default. |
+| `NFT_CONTRACT_IDS`         | *(empty)*     | Comma-separated NFT contract IDs to watch. Read in this order, and the first one that is not empty wins: `NFT_CONTRACT_IDS_TESTNET` / `NFT_CONTRACT_IDS_MAINNET` (for that network only), then `NFT_CONTRACT_IDS`. There is no default on either network: when all are empty, no NFT contract is added to the watch list. |
 | `LP_POOL_CONTRACT_IDS`     | *(empty)*     | Comma-separated liquidity-pool contract IDs to watch and treat as pools from startup (`LP_POOL_CONTRACT_IDS_TESTNET` / `LP_POOL_CONTRACT_IDS_MAINNET` override per network; empty falls through). |
 | `EVENTS_BATCH_SIZE`        | `10000`       | Max events per RPC call (Stellar RPC hard-cap is 10 000)                                      |
 | `RETENTION_DAYS`           | `30`          | Delete indexed rows older than N days (keeps DB within free-tier limits). A value that is not a positive whole number falls back to `30` with a warning. |
@@ -1567,7 +1585,7 @@ curl -H "Accept: application/vnd.api+json" http://localhost:3000/transfers/addre
       "attributes": {
         "contractId": "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
         "eventType": "transfer",
-        "fromAddress": "GBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBWWHF",
+        "fromAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEGWF",
         "toAddress": "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
         "amount": "10000000",
         "ledger": 2001,
