@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import math
+from datetime import datetime, timezone
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Mapping, Optional
 
 import requests
@@ -64,17 +67,56 @@ class WraithClient:
 
     # ── Internal helpers ────────────────────────────────────────────────────
     @staticmethod
-    def _raise_for_error(resp: requests.Response) -> None:
+    def _parse_retry_after(value: Optional[str]) -> Optional[int]:
+        if not value:
+            return None
+        value = value.strip()
+        if not value:
+            return None
+        try:
+            seconds = int(value)
+        except ValueError:
+            pass
+        else:
+            return seconds if seconds >= 0 else None
+        try:
+            dt = parsedate_to_datetime(value)
+        except (TypeError, ValueError):
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        delta = math.ceil((dt - datetime.now(timezone.utc)).total_seconds())
+        return max(0, delta)
+
+    @classmethod
+    def _raise_for_error(cls, resp: requests.Response) -> None:
         if resp.ok:
             return
-        message = None
+        message: Optional[str] = None
+        code: Optional[str] = None
         try:
             body = resp.json()
-            if isinstance(body, dict):
-                message = body.get("error") or body.get("message")
         except ValueError:
-            message = resp.text or None
-        raise WraithAPIError(resp.status_code, message)
+            message = resp.text.strip() or None
+        else:
+            if isinstance(body, dict):
+                raw_msg = body.get("error") or body.get("message")
+                if isinstance(raw_msg, str) and raw_msg:
+                    message = raw_msg
+                else:
+                    message = resp.text.strip() or None
+                raw_code = body.get("code")
+                if isinstance(raw_code, str) and raw_code:
+                    code = raw_code
+            else:
+                message = resp.text.strip() or None
+        retry_after = cls._parse_retry_after(resp.headers.get("Retry-After"))
+        raise WraithAPIError(
+            resp.status_code,
+            message,
+            code=code,
+            retry_after=retry_after,
+        )
 
     def _resolve_network(self, network: Optional[str]) -> Optional[str]:
         if network is not None:
