@@ -313,6 +313,25 @@ export const ledgersSkippedTotal = new Counter({
 });
 
 /**
+ * Ledgers skipped when the indexer's start cursor is clamped forward to the
+ * RPC look-back window, per network.
+ *
+ * Unlike `ledgers_skipped_total` (single-ledger XDR decode failures), a clamp
+ * skips a contiguous range of ledgers on startup because the saved cursor or
+ * configured START_LEDGER is older than the RPC's retention window.
+ *
+ * Labelled by network only so cardinality stays bounded; the exact first and
+ * last skipped ledger numbers are emitted in the structured `indexer.ledger_gap`
+ * warning log.
+ */
+export const ledgersGapTotal = new Counter({
+  name: "ledgers_gap_total",
+  help: "Ledgers skipped by the indexer when clamping the start ledger to the RPC look-back window, per network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/**
  * Events dropped by the decoder, by network and reason.
  *
  * `reason` distinguishes the three drop sites:
@@ -509,6 +528,90 @@ export const lastIndexedLedger = new Gauge({
   labelNames: ["network"] as const,
   registers: [registry],
 });
+
+/** The only values the `source` label of `indexer_active_source` may take. */
+export type IndexerActiveSource = "rpc" | "horizon";
+
+export const indexerActiveSource = new Gauge({
+  name: "indexer_active_source",
+  help: "The event source the indexer is currently reading from, per network; 1 = active, 0 = inactive",
+  labelNames: ["network", "source"] as const,
+  registers: [registry],
+});
+
+export function recordActiveSource(network: Network, source: IndexerActiveSource): void {
+  indexerActiveSource.set({ network, source: "rpc" }, source === "rpc" ? 1 : 0);
+  indexerActiveSource.set({ network, source: "horizon" }, source === "horizon" ? 1 : 0);
+}
+
+/**
+ * The indexed tables the retention prune deletes from, as a finite label set.
+ *
+ * These are the labels `pruneOldTransfers` in src/db.ts keys its hand-written
+ * table list by — one entry per table, spelled out there on purpose (see the
+ * outage note on that function). Nothing else may become a `table` value.
+ */
+export const PRUNE_TABLES = [
+  "transfers",
+  "nftTransfers",
+  "hostFnLogs",
+  "lpShareTransfers",
+] as const;
+export type PruneTable = (typeof PRUNE_TABLES)[number];
+
+/**
+ * Rows the retention prune has deleted, per network and table (#373).
+ *
+ * Pruning used to be invisible: no metric said whether it ran or what it
+ * removed, so a table it missed (or a typo'd `RETENTION_DAYS` that stopped it)
+ * only showed up as a full disk. A flat counter on a table that is being
+ * written to is the early warning, and the per-table split is what makes a
+ * missed table visible instead of averaged away in a total.
+ */
+export const pruneRowsDeletedTotal = new Counter({
+  name: "prune_rows_deleted_total",
+  help: "Rows deleted by the retention prune, per network and table",
+  labelNames: ["network", "table"] as const,
+  registers: [registry],
+});
+
+/**
+ * When the retention prune last drained a network, per network (#373).
+ *
+ * Set only by a run that finished every table, not by one that stopped on its
+ * time budget with rows left: the alert this feeds is "pruning is not keeping
+ * up", and a partial run advancing the timestamp would hide exactly that.
+ * `time() - prune_last_success_timestamp_seconds` growing past a few prune
+ * intervals means old rows are accumulating again.
+ */
+export const pruneLastSuccessTimestampSeconds = new Gauge({
+  name: "prune_last_success_timestamp_seconds",
+  help: "Unix time the retention prune last completed for a network",
+  labelNames: ["network"] as const,
+  registers: [registry],
+});
+
+/** Record one batch of prune deletions. Zero is recorded so the series exists. */
+export function recordPruneRowsDeleted(network: Network, table: PruneTable, count: number): void {
+  pruneRowsDeletedTotal.inc({ network, table }, Math.max(0, count));
+}
+
+/** Mark a network's prune as completed at `at` (defaults to now). */
+export function recordPruneSuccess(network: Network, at: Date = new Date()): void {
+  pruneLastSuccessTimestampSeconds.set({ network }, at.getTime() / 1000);
+}
+
+/**
+ * Touch every prune series for `networks` at zero, so a scrape shows "nothing
+ * deleted yet" rather than no data at all before the first run finishes.
+ */
+export function initPruneMetrics(networks: readonly Network[]): void {
+  for (const network of networks) {
+    for (const table of PRUNE_TABLES) recordPruneRowsDeleted(network, table, 0);
+    // Deliberately not the success gauge: setting it here would claim a prune
+    // completed at boot, which is the one thing it must never say falsely.
+  }
+}
 
 /**
  * Wall-clock duration of instrumented database operations.

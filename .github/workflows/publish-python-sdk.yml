@@ -2,8 +2,16 @@ name: Publish Python SDK
 
 on:
   push:
+    branches: [main]
     tags: ['pyclient-v*']
+  pull_request:
+    paths:
+      - 'clients/python/**'
+      - '.github/workflows/publish-python-sdk.yml'
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 defaults:
   run:
@@ -11,21 +19,67 @@ defaults:
 
 jobs:
   test:
-    name: Test wraith-py
+    name: Test wraith-py (Python ${{ matrix.python-version }})
+    runs-on: ubuntu-24.04  # ubuntu-latest no longer has Python 3.9
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ['3.9', '3.10', '3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -e ".[dev]"
+      - run: pytest
+
+  build-and-verify:
+    name: Build, check metadata & clean install
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install -e ".[dev]"
-      - run: pytest
+      - name: Install build tools
+        run: pip install build twine
+      - name: Build sdist and wheel
+        run: python -m build
+      - name: Validate package metadata
+        run: twine check dist/*
+      - name: Verify clean pip install in a fresh environment
+        run: |
+          python -m venv /tmp/wraith-clean-venv
+          /tmp/wraith-clean-venv/bin/pip install --upgrade pip
+          /tmp/wraith-clean-venv/bin/pip install dist/*.whl
+          /tmp/wraith-clean-venv/bin/python -c "
+          import importlib.metadata as md
+          import pathlib
+          import wraith
+
+          meta = md.metadata('wraith-py')
+          assert wraith.__version__ == meta['Version'], (wraith.__version__, meta['Version'])
+          assert hasattr(wraith, 'WraithClient')
+          assert (pathlib.Path(wraith.__file__).parent / 'py.typed').is_file()
+          assert meta['Summary']
+          assert meta['License'] or meta['License-Expression']
+          urls = meta.get_all('Project-URL') or []
+          assert any(u.startswith('Repository,') for u in urls), urls
+          assert any(u.startswith('Homepage,') for u in urls), urls
+          print(f'Verified wraith-py {wraith.__version__} in clean venv')
+          "
+      - name: Upload built distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-sdk-dist
+          path: clients/python/dist/
 
   publish:
-    name: Build & publish to PyPI
-    needs: test
+    name: Publish to PyPI
+    needs: build-and-verify
     runs-on: ubuntu-latest
-    # Only publish from a tag, never from a manual test-only dispatch.
+    # Only publish from a pyclient-v* tag, never from main pushes, PRs, or manual dispatch.
     if: startsWith(github.ref, 'refs/tags/pyclient-v')
     environment: pypi
     permissions:
@@ -35,8 +89,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install build
-      - run: python -m build
+      - name: Download built distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: python-sdk-dist
+          path: clients/python/dist/
+      - name: Verify tag matches package version
+        run: |
+          TAG_VERSION="${GITHUB_REF_NAME#pyclient-v}"
+          PKG_VERSION="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+          if [ "$TAG_VERSION" != "$PKG_VERSION" ]; then
+            echo "Tag version ($TAG_VERSION) does not match pyproject.toml version ($PKG_VERSION)"
+            exit 1
+          fi
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           packages-dir: clients/python/dist

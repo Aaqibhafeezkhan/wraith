@@ -10,6 +10,7 @@ import { attachGraphQLSubscriptions, SUBSCRIPTIONS_PATH } from "./graphql/subscr
 import { startWebhookWorker } from "./workers/webhooks";
 import { startPartitionRetentionJob } from "./jobs/retention";
 import { startOrderReconciliationJob } from "./jobs/orderReconciliation";
+import { startPruneJob, type PruneJobHandle } from "./jobs/prune";
 import { startDiscordRolesJob } from "./discord/sync";
 import { initTokenCache } from "./tokenCache";
 import { enabledNetworks, unrecognisedNetworkEntries } from "./network";
@@ -290,14 +291,18 @@ async function main() {
 
   // ── Graceful shutdown ──────────────────────────────────────────────────────
   let stopOhlcRefreshWorker: (() => void) | undefined;
+  let stopWebhookWorker: (() => void) | undefined;
   // Declared before the shutdown handler, not where it is started further
   // down: a signal that arrives in between would otherwise hit a variable that
   // does not exist yet, and the handler would throw instead of shutting down.
   let pushScheduler: PushScheduler | undefined;
+  let pruneJob: PruneJobHandle | undefined;
   const shutdown = async (signal: string) => {
     logger.info("shutdown.received", { route: "startup", status: 0, durationMs: 0, requestId: bootId, signal });
+    stopWebhookWorker?.();
     stopOhlcRefreshWorker?.();
     pushScheduler?.stop();
+    pruneJob?.stop();
     await prisma.$disconnect();
     process.exit(0);
   };
@@ -346,13 +351,20 @@ async function main() {
   }
 
   // ── Start webhook worker ───────────────────────────────────────────────────
-  startWebhookWorker();
+  stopWebhookWorker = startWebhookWorker();
 
   // ── Start partition retention scheduler ───────────────────────────────────
   startPartitionRetentionJob();
 
   // The webhook is the fast path; this catches orders whose event never arrived.
   startOrderReconciliationJob();
+
+  // Retention pruning (#373), on its own timer and deliberately outside the
+  // SKIP_INDEXER branch below: every enabled network is pruned whether or
+  // not its indexer loop started, and an API-only deployment still has old
+  // rows to delete. A failing prune is logged inside the job and never
+  // stops the service or the indexer.
+  pruneJob = startPruneJob();
 
   // The Discord roles bot. A no-op unless DISCORD_* is configured, and nothing
   // it does is awaited here: a broken bot must not hold up the service.

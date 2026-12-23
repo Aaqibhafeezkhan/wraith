@@ -1,18 +1,21 @@
 import "dotenv/config";
 import { validateNetworkConfig, withRetry } from "./rpc";
-import {
-  getLastIndexedLedger,
-  setLastIndexedLedger,
-  pruneOldTransfers,
-} from "./db";
+import { getLastIndexedLedger, setLastIndexedLedger } from "./db";
 import { resolveLpPoolIds, loadKnownLpPools } from "./indexer/lp-shares";
 import { pollParallel, type ParallelIo } from "./indexer/parallel";
 import { processEventBatch, batchTotal } from "./indexer/batch";
 import { tombstoneExpiredContracts } from "./indexer/tombstones";
 import { createSourceSwitcherWithConfig, type SourceSwitcher } from "./indexer/sources";
 import { currentNetwork, enabledNetworks, resolveNetwork, type Network } from "./network";
-import { ledgersIndexedTotal, lastIndexedLedger } from "./metrics";
+import {
+  ledgersIndexedTotal,
+  lastIndexedLedger,
+  ledgersGapTotal,
+  recordActiveSource,
+  type IndexerActiveSource,
+} from "./metrics";
 import { parseContractIdList } from "./utils/contractIds";
+import { logger } from "./logger";
 
 // ─── NFT Contract IDs ─────────────────────────────────────────────────────────
 /**
@@ -168,16 +171,102 @@ const INGEST_WORKERS = readIntEnv("INGEST_WORKERS", {
   max: 100,
 });
 
+// Default look-back cap when RPC_MAX_LOOKBACK_LEDGERS(_<NETWORK>) is unset.
 // Stellar testnet RPC retains ~7 days ≈ 120 000 ledgers (at ~5s per ledger).
 // We cap the back-fill look-back so we never request a ledger that's already pruned.
-const RPC_MAX_LOOKBACK_LEDGERS = 100_000;
+export const DEFAULT_RPC_MAX_LOOKBACK_LEDGERS = 100_000;
+
+/**
+ * Resolve the maximum RPC look-back window (in ledgers) for a network.
+ *
+ * Priority order:
+ *  1. `RPC_MAX_LOOKBACK_LEDGERS_<NETWORK>` (per-network override)
+ *  2. `RPC_MAX_LOOKBACK_LEDGERS` (shared override)
+ *  3. {@link DEFAULT_RPC_MAX_LOOKBACK_LEDGERS} (100_000)
+ */
+export function resolveRpcMaxLookbackLedgers(network?: Network): number {
+  const suffix = resolveNetwork(network).toUpperCase();
+  const raw =
+    process.env[`RPC_MAX_LOOKBACK_LEDGERS_${suffix}`] ||
+    process.env.RPC_MAX_LOOKBACK_LEDGERS ||
+    "";
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (Number.isFinite(parsed) && parsed >= 1) {
+    return parsed;
+  }
+  return DEFAULT_RPC_MAX_LOOKBACK_LEDGERS;
+}
+
+export type StartLedgerGap = {
+  firstLedger: number;
+  lastLedger: number;
+  count: number;
+};
+
+export type StartLedgerDecision = {
+  startLedger: number;
+  gap: StartLedgerGap | null;
+};
+
+/**
+ * Pure decision for which ledger an indexer loop should start from.
+ *
+ * - When both `envStart` and `savedCursor` are present, picks the later of the
+ *   two so a restart never rewinds past already-indexed ledgers.
+ * - When neither is present, starts at `tip - tipLag`.
+ * - Clamps the chosen start ledger to `tip - lookback` and returns the skipped
+ *   range as `gap` when clamping advances past ledgers.
+ */
+export function determineStartLedger(input: {
+  tip: number;
+  envStart: number | null;
+  savedCursor: number | null;
+  lookback: number;
+  tipLag?: number;
+}): StartLedgerDecision {
+  const { tip, envStart, savedCursor, lookback, tipLag = TIP_LAG } = input;
+  const validEnv =
+    envStart !== null && Number.isFinite(envStart) && envStart > 0 ? envStart : null;
+  const validCursor =
+    savedCursor !== null && Number.isFinite(savedCursor) && savedCursor > 0 ? savedCursor : null;
+
+  if (validEnv === null && validCursor === null) {
+    return {
+      startLedger: tip - tipLag,
+      gap: null,
+    };
+  }
+
+  const desired =
+    validEnv !== null && validCursor !== null
+      ? Math.max(validEnv, validCursor)
+      : (validEnv ?? validCursor)!;
+
+  const minSafeLedger = tip - lookback;
+  if (desired < minSafeLedger) {
+    return {
+      startLedger: minSafeLedger,
+      gap: {
+        firstLedger: desired,
+        lastLedger: minSafeLedger - 1,
+        count: minSafeLedger - desired,
+      },
+    };
+  }
+
+  return {
+    startLedger: desired,
+    gap: null,
+  };
+}
 
 // We leave a small buffer of ledgers behind the tip to avoid
 // reading ledgers that haven't fully propagated yet.
 const TIP_LAG = 2;
 
-// Prune old data every ~1 hour (600 poll cycles × 6s = 3600s)
-const PRUNE_EVERY_CYCLES = 600;
+// Retention pruning is not here any more (#373): it runs as its own job
+// (src/jobs/prune.ts) on its own timer, for every enabled network whether or
+// not its loop started, so the poll loop never waits on a delete.
 
 // How often to check watched contracts for expired storage (#137). Each check
 // costs one RPC call per unique watched contract, so this is deliberately far
@@ -195,7 +284,7 @@ const TOMBSTONE_EVERY_CYCLES = readIntEnv("TOMBSTONE_CHECK_EVERY_CYCLES", {
  * Everything one indexer loop owns.
  *
  * This used to be module-level `let`s (`startedAt`, `totalIndexed`,
- * `pollCycleCount`) plus module-level watch lists and one source switcher. With
+ * `tombstoneCycleCount`) plus module-level watch lists and one source switcher. With
  * a loop per network that becomes a correctness problem, not a tidiness one:
  * two loops would increment the same counters, so `/status` could not say how
  * far either chain had actually got, and they would share one source switcher
@@ -212,7 +301,6 @@ export type LoopState = {
   sourceSwitcher: SourceSwitcher;
   startedAt: number;
   totalIndexed: number;
-  pollCycleCount: number;
   /**
    * Contracts established as liquidity pools on this network.
    *
@@ -223,11 +311,7 @@ export type LoopState = {
    * explicit deposit/withdraw events identify new ones.
    */
   knownLpPools: Set<string>;
-  /**
-   * Separate from pollCycleCount, which the prune resets on its own schedule.
-   * Sharing one counter would make whichever cadence is shorter starve the
-   * other — the longer job would never reach its threshold.
-   */
+  /** Poll cycles since the last contract-liveness check. */
   tombstoneCycleCount: number;
   /**
    * Set by {@link stopIndexerLoops}. The poll loop returns at the next
@@ -286,10 +370,10 @@ export function createLoopState(network: Network): LoopState {
         input: string,
         init?: { headers?: Record<string, string> }
       ) => Promise<{ ok: boolean; status: number; json(): Promise<unknown> }>,
+      onActiveSourceChange: (source) => recordActiveSource(network, source as IndexerActiveSource),
     }),
     startedAt: Date.now(),
     totalIndexed: 0,
-    pollCycleCount: 0,
     tombstoneCycleCount: 0,
     knownLpPools: new Set(lpPoolContractIds),
     stopped: false,
@@ -678,26 +762,49 @@ export async function startIndexer(network?: Network): Promise<void> {
 
   // ── Determine start ledger ──────────────────────────────────────────────────
   const latestLedger = await withRetry(() => loop.sourceSwitcher.getLatestLedger());
-  const minSafeLedger = latestLedger - RPC_MAX_LOOKBACK_LEDGERS;
-
-  let currentLedger: number;
+  const lookback = resolveRpcMaxLookbackLedgers(net);
 
   // START_LEDGER is per-network too: the same sequence number means a
   // completely different point in history on each chain.
   const rawStart =
-    process.env[`START_LEDGER_${net.toUpperCase()}`] ?? process.env.START_LEDGER;
-  const envStart = rawStart ? parseInt(rawStart, 10) : null;
+    process.env[`START_LEDGER_${net.toUpperCase()}`] || process.env.START_LEDGER;
+  const parsedEnvStart = rawStart ? Number.parseInt(rawStart, 10) : null;
+  const envStart =
+    parsedEnvStart !== null && Number.isFinite(parsedEnvStart) && parsedEnvStart > 0
+      ? parsedEnvStart
+      : null;
   const dbLedger = await getLastIndexedLedger(net);
 
-  if (envStart !== null && envStart > 0) {
-    currentLedger = Math.max(envStart, minSafeLedger);
-    console.log(`[indexer/${net}] Starting from env START_LEDGER=${envStart} (clamped to ${currentLedger})`);
+  const decision = determineStartLedger({
+    tip: latestLedger,
+    envStart,
+    savedCursor: dbLedger,
+    lookback,
+  });
+  let currentLedger = decision.startLedger;
+
+  if (decision.gap) {
+    ledgersGapTotal.inc({ network: net }, decision.gap.count);
+    logger.warn("indexer.ledger_gap", {
+      network: net,
+      firstSkippedLedger: decision.gap.firstLedger,
+      lastSkippedLedger: decision.gap.lastLedger,
+      skippedLedgers: decision.gap.count,
+      startLedger: currentLedger,
+      tipLedger: latestLedger,
+      lookbackLedgers: lookback,
+    });
+  }
+
+  if (envStart !== null && dbLedger !== null) {
+    console.log(
+      `[indexer/${net}] Starting at ledger ${currentLedger} (max of START_LEDGER=${envStart}, DB cursor=${dbLedger})`
+    );
+  } else if (envStart !== null) {
+    console.log(`[indexer/${net}] Starting from env START_LEDGER=${envStart} (ledger ${currentLedger})`);
   } else if (dbLedger !== null) {
-    currentLedger = Math.max(dbLedger, minSafeLedger);
-    console.log(`[indexer/${net}] Resuming from DB state: ledger ${dbLedger} (clamped to ${currentLedger})`);
+    console.log(`[indexer/${net}] Resuming from DB state: ledger ${dbLedger} (ledger ${currentLedger})`);
   } else {
-    // Fresh start — begin near the tip rather than trying to fetch all history.
-    currentLedger = latestLedger - TIP_LAG;
     console.log(`[indexer/${net}] No prior state — starting from tip: ledger ${currentLedger}`);
   }
 
@@ -719,15 +826,6 @@ export async function startIndexer(network?: Network): Promise<void> {
       }
 
       currentLedger = await ingestWindow(loop, currentLedger, target);
-
-      // Periodic data retention cleanup
-      loop.pollCycleCount++;
-      if (loop.pollCycleCount >= PRUNE_EVERY_CYCLES) {
-        loop.pollCycleCount = 0;
-        await pruneOldTransfers(net).catch((e: unknown) =>
-          console.error(`[indexer/${net}] Prune failed:`, e)
-        );
-      }
 
       await maybeTombstoneExpiredContracts(loop, currentLedger);
     } catch (err) {

@@ -248,7 +248,9 @@ describe("destructive operations cannot cross networks", () => {
 
   it("pruneOldTransfers scopes, so pruning testnet leaves mainnet history alone", async () => {
     await db.pruneOldTransfers("testnet");
-    expect(lastWhere("tokenTransfer", "deleteMany").network).toBe("testnet");
+    // Batched since #373: the page of ids to delete is picked with the
+    // network predicate, and the delete re-checks it.
+    expect(lastWhere("tokenTransfer", "findMany").network).toBe("testnet");
   });
 
   // The outage this guards: retention pruned `tokenTransfer` alone while the
@@ -261,21 +263,27 @@ describe("destructive operations cannot cross networks", () => {
   it("pruneOldTransfers prunes every indexed table, not just transfers", async () => {
     await db.pruneOldTransfers("testnet");
     for (const model of ["tokenTransfer", "hostFnLog", "lpShareTransfer"]) {
-      const where = lastWhere(model, "deleteMany");
+      // Batched since #373: one bounded page of expired ids at a time.
+      const page = calls.find((c) => c.model === model && c.op === "findMany")!;
+      expect(page.args.take).toBe(5000);
+      const where = page.args.where;
       expect(where.network).toBe("testnet");
       // Pruning is by age, never by ledger: a quiet network's sequence number
       // says nothing about how old a row is.
       expect(where.ledgerClosedAt).toHaveProperty("lt");
     }
 
-    // NFT rows are pruned by one raw statement since #441, because the newest
+    // NFT rows are pruned by raw statements since #441, because the newest
     // row of each token must survive and `deleteMany` cannot say that. It is
-    // still pruned, still by age, and still for this network only.
+    // still pruned, still by age, still for this network only, and bounded
+    // to one batch by the LIMIT (#373).
     const nftDelete = raw.find((r) => r.strings.join("?").includes('DELETE FROM wraith."NftTransfer"'));
     expect(nftDelete).toBeDefined();
     expect(nftDelete!.strings.join("?")).toContain('t."ledgerClosedAt" <');
+    expect(nftDelete!.strings.join("?")).toContain("LIMIT ?");
     expect(nftDelete!.values[0]).toBe("testnet");
     expect(nftDelete!.values[1]).toBeInstanceOf(Date);
+    expect(nftDelete!.values[2]).toBe(5000);
     expect(calls.some((c) => c.model === "nftTransfer" && c.op === "deleteMany")).toBe(false);
   });
 });

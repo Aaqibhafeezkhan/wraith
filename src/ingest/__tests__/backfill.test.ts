@@ -129,6 +129,17 @@ describe("chunkRange", () => {
       { start: 7, end: 8 },
     ]);
   });
+
+  it.each([0, -64, 1.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "throws instead of looping for chunkSize %s",
+    (chunkSize) => {
+      expect(() => chunkRange(1, 100, chunkSize)).toThrow(
+        /chunkSize must be a whole number of at least 1/,
+      );
+      // The guard runs even for an empty range.
+      expect(() => chunkRange(10, 10, chunkSize)).toThrow(RangeError);
+    },
+  );
 });
 
 describe("runBackfill", () => {
@@ -367,6 +378,20 @@ describe("runBackfill", () => {
         contracts: [" ", ""],
       }),
     ).rejects.toThrow(/SAC_CONTRACT_IDS_TESTNET/);
+    expect(mockFetchEvents).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [{ chunkSize: 0 }, /chunkSize must be a whole number of at least 1 \(got 0\)/],
+    [{ chunkSize: -64 }, /chunkSize must be a whole number of at least 1 \(got -64\)/],
+    [{ concurrency: 0 }, /concurrency must be a whole number between 1 and 64 \(got 0\)/],
+    [{ concurrency: -2 }, /concurrency must be a whole number between 1 and 64 \(got -2\)/],
+    [{ concurrency: 65 }, /concurrency must be a whole number between 1 and 64 \(got 65\)/],
+  ])("throws before doing any work for bad options %j", async (bad, message) => {
+    await expect(
+      runBackfill({ fromLedger: 1, toLedger: 100, ...bad }),
+    ).rejects.toThrow(message);
+    expect(mockGetBackfillCursor).not.toHaveBeenCalled();
     expect(mockFetchEvents).not.toHaveBeenCalled();
   });
 

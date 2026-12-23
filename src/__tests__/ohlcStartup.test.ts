@@ -1,6 +1,8 @@
 const mockStopOhlcRefreshWorker = jest.fn();
 const mockStartOhlcRefreshWorker = jest.fn(() => mockStopOhlcRefreshWorker);
 const mockStartAllIndexers = jest.fn();
+const mockStopPruneJob = jest.fn();
+const mockStartPruneJob = jest.fn(() => ({ stop: mockStopPruneJob }));
 const mockDisconnect = jest.fn().mockResolvedValue(undefined);
 const mockListen = jest.fn();
 
@@ -21,6 +23,7 @@ jest.mock("../graphql/subscriptions", () => ({
 jest.mock("../workers/webhooks", () => ({ startWebhookWorker: jest.fn() }));
 jest.mock("../jobs/retention", () => ({ startPartitionRetentionJob: jest.fn() }));
 jest.mock("../jobs/orderReconciliation", () => ({ startOrderReconciliationJob: jest.fn() }));
+jest.mock("../jobs/prune", () => ({ startPruneJob: mockStartPruneJob }));
 jest.mock("../tokenCache", () => ({ initTokenCache: jest.fn().mockResolvedValue(undefined) }));
 jest.mock("../schemaGuard", () => ({
   ...jest.requireActual("../schemaGuard"),
@@ -116,6 +119,9 @@ describe("OHLC refresh startup wiring", () => {
     expect(mockStartOhlcRefreshWorker).not.toHaveBeenCalled();
     expect(mockStartAllIndexers).not.toHaveBeenCalled();
     expect(mockListen).toHaveBeenCalledTimes(1);
+    // Retention pruning is not the indexer's to skip (#373): an API-only
+    // deployment still has old rows, so the prune job starts regardless.
+    expect(mockStartPruneJob).toHaveBeenCalledTimes(1);
   });
 
   it.each(["testnet,mainnet", "mainnet"])(
@@ -138,6 +144,7 @@ describe("OHLC refresh startup wiring", () => {
     await signalHandlers.get(signal)!();
 
     expect(mockStopOhlcRefreshWorker).toHaveBeenCalledTimes(1);
+    expect(mockStopPruneJob).toHaveBeenCalledTimes(1);
     expect(mockDisconnect).toHaveBeenCalledTimes(1);
     expect(mockStopOhlcRefreshWorker.mock.invocationCallOrder[0]).toBeLessThan(
       mockDisconnect.mock.invocationCallOrder[0],

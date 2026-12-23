@@ -286,9 +286,12 @@ describeDual("Dual-network correctness harness (#172)", () => {
     const metas = await prisma.nftMetadata.findMany({
       where: { contractId: { in: [...TEST_CONTRACTS, ...MAIN_CONTRACTS] } },
     });
-    expect(metas.length).toBeGreaterThanOrEqual(2);
-    expect(metas.filter((r) => r.network === "testnet").length).toBeGreaterThanOrEqual(1);
-    expect(metas.filter((r) => r.network === "mainnet").length).toBeGreaterThanOrEqual(1);
+    // #366: the harness contracts are not real NFT contracts, so the
+    // metadata lookup fails — and a failed lookup must not be saved as an
+    // empty answer. No metadata row is written for either network; the
+    // token stays uncached and is retried on a later cycle. (Before #366
+    // this asserted >= 2 rows: the empty rows written for the failure.)
+    expect(metas.length).toBe(0);
     for (const r of metas) {
       if (r.contractId.startsWith("CTEST")) expect(r.network).toBe("testnet");
       else if (r.contractId.startsWith("CMAIN")) expect(r.network).toBe("mainnet");

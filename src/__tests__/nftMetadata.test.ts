@@ -1,11 +1,22 @@
 import {
   enrichNftMetadata,
+  isCachedNftMetadata,
   resolveNftMetadataOptions,
+  NFT_METADATA_EMPTY_RETRY_AGE_MS,
   type NftMetadataDeps,
   type NftMetadataItem,
 } from "../indexer/nft-metadata";
+import { fetchNftMetadata, NFT_METADATA_SIMULATION_SOURCE } from "../ingester/nft";
+import { getRpc } from "../rpc";
 
-import { StrKey } from "@stellar/stellar-sdk";
+import { StrKey, nativeToScVal } from "@stellar/stellar-sdk";
+
+// Mock the RPC client at getRpc, NOT fetchNftMetadata itself: mocking the
+// function is exactly how the invalid-source-account bug (#366) stayed
+// invisible while every metadata row was written empty.
+jest.mock("../rpc", () => ({ getRpc: jest.fn() }));
+
+const mockGetRpc = getRpc as jest.MockedFunction<typeof getRpc>;
 
 // Built from raw bytes, so it is a valid strkey by construction rather than a
 // hand-typed string with a checksum nobody verified.
@@ -152,5 +163,130 @@ describe("resolveNftMetadataOptions", () => {
     process.env.NFT_METADATA_CONCURRENCY = "3";
     process.env.NFT_METADATA_BUDGET_MS = "2500";
     expect(resolveNftMetadataOptions()).toEqual({ concurrency: 3, budgetMs: 2500 });
+  });
+});
+
+describe("fetchNftMetadata (#366)", () => {
+  const tokenId = nativeToScVal(7, { type: "u32" });
+
+  function simSuccess(value: string) {
+    return { result: { retval: nativeToScVal(value, { type: "string" }) } };
+  }
+  function simAbsentFunction() {
+    return {
+      error:
+        "HostError: Error(WasmVm, InvalidAction) — trying to invoke non-existent contract function",
+    };
+  }
+  function mockSimulate(...responses: Array<unknown>) {
+    const simulateTransaction = jest.fn();
+    for (const r of responses) {
+      if (r instanceof Error) simulateTransaction.mockRejectedValueOnce(r);
+      else simulateTransaction.mockResolvedValueOnce(r);
+    }
+    mockGetRpc.mockReturnValue({ simulateTransaction } as never);
+    return simulateTransaction;
+  }
+
+  beforeEach(() => jest.clearAllMocks());
+
+  it("uses a valid simulation source account", () => {
+    expect(NFT_METADATA_SIMULATION_SOURCE).toHaveLength(56);
+    expect(StrKey.isValidEd25519PublicKey(NFT_METADATA_SIMULATION_SOURCE)).toBe(true);
+  });
+
+  it("returns name and token URI when the simulated calls succeed", async () => {
+    const simulate = mockSimulate(
+      simSuccess("ipfs://example/7.json"),
+      simSuccess("Example Collection"),
+    );
+    await expect(fetchNftMetadata(CONTRACT, tokenId, "testnet")).resolves.toEqual({
+      tokenUri: "ipfs://example/7.json",
+      name: "Example Collection",
+    });
+    expect(simulate).toHaveBeenCalledTimes(2);
+    // Both simulations are built from the valid source account.
+    for (const [tx] of simulate.mock.calls) {
+      expect(tx.source).toBe(NFT_METADATA_SIMULATION_SOURCE);
+    }
+  });
+
+  it("treats a missing function as an answer worth saving", async () => {
+    mockSimulate(simAbsentFunction(), simSuccess("Example Collection"));
+    await expect(fetchNftMetadata(CONTRACT, tokenId, "testnet")).resolves.toEqual({
+      name: "Example Collection",
+    });
+
+    mockSimulate(simAbsentFunction(), simAbsentFunction());
+    await expect(fetchNftMetadata(CONTRACT, tokenId, "testnet")).resolves.toEqual({});
+  });
+
+  it("returns null when the call could not be made, so no row is written", async () => {
+    mockSimulate(new Error("fetch failed"), new Error("fetch failed"));
+    await expect(fetchNftMetadata(CONTRACT, tokenId, "testnet")).resolves.toBeNull();
+  });
+
+  it("discards a fetched value when the other call fails, rather than caching half an answer", async () => {
+    mockSimulate(simSuccess("ipfs://example/7.json"), new Error("timed out"));
+    await expect(fetchNftMetadata(CONTRACT, tokenId, "testnet")).resolves.toBeNull();
+  });
+
+  it("returns null for a simulation error that is not a missing function", async () => {
+    mockSimulate(
+      { error: "HostError: Error(Contract, InvalidAction) — trap" },
+      simSuccess("Example Collection"),
+    );
+    await expect(fetchNftMetadata(CONTRACT, tokenId, "testnet")).resolves.toBeNull();
+  });
+});
+
+describe("empty metadata rows (#366)", () => {
+  const DAY = NFT_METADATA_EMPTY_RETRY_AGE_MS;
+  const now = 1_800_000_000_000;
+  const emptyRow = (ageMs: number) => ({
+    name: null,
+    tokenUri: null,
+    fetchedAt: new Date(now - ageMs),
+  });
+
+  it("an empty row is cached within the retry age and stale after it", () => {
+    expect(isCachedNftMetadata(emptyRow(0), now)).toBe(true);
+    expect(isCachedNftMetadata(emptyRow(DAY - 1), now)).toBe(true);
+    expect(isCachedNftMetadata(emptyRow(DAY), now)).toBe(true);
+    expect(isCachedNftMetadata(emptyRow(DAY + 1), now)).toBe(false);
+    expect(isCachedNftMetadata(emptyRow(30 * DAY), now)).toBe(false);
+  });
+
+  it("a row with metadata is cached however old it is", () => {
+    expect(
+      isCachedNftMetadata({ name: "x", tokenUri: null, fetchedAt: new Date(0) }, now),
+    ).toBe(true);
+    expect(
+      isCachedNftMetadata({ name: null, tokenUri: "ipfs://x", fetchedAt: new Date(0) }, now),
+    ).toBe(true);
+  });
+
+  it("an empty row with no usable fetchedAt is not trusted as cached", () => {
+    expect(isCachedNftMetadata({ name: null, tokenUri: null }, now)).toBe(false);
+    expect(isCachedNftMetadata(null, now)).toBe(false);
+  });
+
+  it("enrichment does not re-ask a fresh empty row, and retries a stale one", async () => {
+    const fresh = makeDeps({ getCached: async () => emptyRow(DAY - 1) });
+    const freshRes = await enrichNftMetadata(items(1), fresh.deps, { now: () => now });
+    expect(freshRes).toMatchObject({ cached: 1, stored: 0 });
+    expect(fresh.upserts).toHaveLength(0);
+
+    const stale = makeDeps({ getCached: async () => emptyRow(DAY + 1) });
+    const staleRes = await enrichNftMetadata(items(1), stale.deps, { now: () => now });
+    expect(staleRes).toMatchObject({ cached: 0, stored: 1 });
+    expect(stale.upserts).toEqual(["0"]);
+  });
+
+  it("a fetch that learned nothing writes no row and is retried later", async () => {
+    const { deps, upserts } = makeDeps({ fetch: async () => null });
+    const res = await enrichNftMetadata(items(3), deps, { concurrency: 3 });
+    expect(res).toMatchObject({ stored: 0, failed: 0, deferred: 3 });
+    expect(upserts).toHaveLength(0);
   });
 });

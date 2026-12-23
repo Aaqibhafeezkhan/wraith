@@ -18,7 +18,8 @@
  *
  *   Bare SEP-41 mint/burn of the pool's own share token (native liquidity_pool
  *   SAC and pools that emit the token event directly):
- *     mint: topics[0]=Symbol("mint"), topics[2]=Address(to),   value=i128(shares)
+ *     mint: ["mint", to] | ["mint", to, asset] | ["mint", admin, to] (CAP-67
+ *           removed the admin topic; old layout still backfilled)
  *     burn: topics[0]=Symbol("burn"), topics[1]=Address(from), value=i128(shares)
  *
  * Deposits are modelled as a transfer *to* the provider (shares minted, no
@@ -31,6 +32,7 @@
 
 import * as StellarSdk from "@stellar/stellar-sdk";
 import { prisma } from "../db";
+import { decodeMintClawbackCounterparty } from "../decoder";
 import type { RawEvent } from "../rpc";
 import { resolveNetwork, type Network } from "../network";
 import { parseContractIdList } from "../utils/contractIds";
@@ -238,13 +240,15 @@ export function isLpShareEvent(raw: RawEvent, knownPools?: ReadonlySet<string>):
 /**
  * Resolve the provider (the LP whose share balance changed) for an event.
  *
- * For mint the recipient is topics[2] (topics[1] is the admin/pool, ignored);
- * every other recognised dialect carries the provider in topics[1].
+ * For mint the recipient is resolved by topic type (CAP-67 removed the
+ * admin topic, so a fixed topics[2] read drops current-format mints — the
+ * same bug as decoder.ts #365); every other recognised dialect carries the
+ * provider in topics[1].
  */
 function providerAddress(raw: RawEvent, sym: string): string | null {
   const topic = raw.topic ?? [];
   if (sym === "mint") {
-    return topic.length >= 3 ? decodeAddress(topic[2]) : null;
+    return decodeMintClawbackCounterparty(topic);
   }
   return topic.length >= 2 ? decodeAddress(topic[1]) : null;
 }

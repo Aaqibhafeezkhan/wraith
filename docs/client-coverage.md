@@ -42,7 +42,9 @@ Both are wider than any single row above, so they are recorded here rather than
 repeated down the table:
 
 - **Network.** The read routes take `network` (or the `X-Network` header).
-  Go (#412) and Python (#411) still have no way to pass it at all.
+  Go (#412) still has no way to pass it at all. Python takes `network` on
+  `WraithClient` as a default and on each method as an override, sent as the
+  query parameter (#411).
   react-query takes a `network` option on `createWraithClient` (sent as
   `X-Network`, overridable per hook via `query.network`) and includes the
   effective network in every cache key, so one `QueryClient` pointed at two

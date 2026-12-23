@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Mapping, Optional
 
 import requests
 
@@ -21,6 +21,17 @@ from .models import (
 )
 
 DEFAULT_TIMEOUT = 30
+VALID_NETWORKS = ("testnet", "mainnet")
+
+
+def _validate_network(network: Optional[str]) -> Optional[str]:
+    if network is None:
+        return None
+    if network not in VALID_NETWORKS:
+        raise ValueError(
+            f"Invalid network {network!r}; expected one of: {', '.join(VALID_NETWORKS)}"
+        )
+    return network
 
 
 class WraithClient:
@@ -39,12 +50,17 @@ class WraithClient:
         *,
         timeout: int = DEFAULT_TIMEOUT,
         session: Optional[requests.Session] = None,
+        network: Optional[str] = None,
+        headers: Optional[Mapping[str, str]] = None,
     ):
         if not base_url:
             raise ValueError("base_url is required")
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
+        self.network = _validate_network(network)
         self._session = session or requests.Session()
+        if headers:
+            self._session.headers.update(headers)
 
     # ── Internal helpers ────────────────────────────────────────────────────
     @staticmethod
@@ -60,27 +76,52 @@ class WraithClient:
             message = resp.text or None
         raise WraithAPIError(resp.status_code, message)
 
-    def _get(self, path: str, params: Optional[Dict[str, Any]] = None) -> Any:
-        clean = {k: v for k, v in (params or {}).items() if v is not None}
+    def _resolve_network(self, network: Optional[str]) -> Optional[str]:
+        if network is not None:
+            return _validate_network(network)
+        return self.network
+
+    def _get(
+        self,
+        path: str,
+        params: Optional[Dict[str, Any]] = None,
+        *,
+        network: Optional[str] = None,
+    ) -> Any:
+        resolved_network = self._resolve_network(network)
+        merged = dict(params) if params else {}
+        if resolved_network is not None:
+            merged["network"] = resolved_network
+        clean = {k: v for k, v in merged.items() if v is not None}
         resp = self._session.get(
             f"{self.base_url}{path}", params=clean, timeout=self.timeout
         )
         self._raise_for_error(resp)
         return resp.json()
 
-    def _post(self, path: str, payload: Optional[Dict[str, Any]] = None) -> Any:
+    def _post(
+        self,
+        path: str,
+        payload: Optional[Dict[str, Any]] = None,
+        *,
+        network: Optional[str] = None,
+    ) -> Any:
+        resolved_network = self._resolve_network(network)
+        params = {"network": resolved_network} if resolved_network is not None else None
         clean = {k: v for k, v in (payload or {}).items() if v is not None}
         resp = self._session.post(
-            f"{self.base_url}{path}", json=clean, timeout=self.timeout
+            f"{self.base_url}{path}", params=params, json=clean, timeout=self.timeout
         )
         self._raise_for_error(resp)
         if not resp.content:
             return {}
         return resp.json()
 
-    def _delete(self, path: str) -> None:
+    def _delete(self, path: str, *, network: Optional[str] = None) -> None:
+        resolved_network = self._resolve_network(network)
+        params = {"network": resolved_network} if resolved_network is not None else None
         resp = self._session.delete(
-            f"{self.base_url}{path}", timeout=self.timeout
+            f"{self.base_url}{path}", params=params, timeout=self.timeout
         )
         self._raise_for_error(resp)
 
@@ -125,6 +166,7 @@ class WraithClient:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         cursor: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> TransferPage:
         """Transfers received by ``address`` (``GET /transfers/incoming/:address``)."""
         data = self._get(
@@ -133,6 +175,7 @@ class WraithClient:
                 contract_id, token, event_type, from_ledger, to_ledger,
                 from_date, to_date, limit, offset, cursor,
             ),
+            network=network,
         )
         return TransferPage.from_dict(data)
 
@@ -150,6 +193,7 @@ class WraithClient:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         cursor: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> TransferPage:
         """Transfers sent by ``address`` (``GET /transfers/outgoing/:address``)."""
         data = self._get(
@@ -158,6 +202,7 @@ class WraithClient:
                 contract_id, token, event_type, from_ledger, to_ledger,
                 from_date, to_date, limit, offset, cursor,
             ),
+            network=network,
         )
         return TransferPage.from_dict(data)
 
@@ -175,6 +220,7 @@ class WraithClient:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         cursor: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> TransferPage:
         """Transfers sent or received by ``address``, each tagged with a direction
         (``GET /transfers/address/:address``)."""
@@ -184,23 +230,32 @@ class WraithClient:
                 contract_id, token, event_type, from_ledger, to_ledger,
                 from_date, to_date, limit, offset, cursor,
             ),
+            network=network,
         )
         return TransferPage.from_dict(data)
 
-    def transaction_transfers(self, tx_hash: str) -> List[Transfer]:
+    def transaction_transfers(
+        self, tx_hash: str, *, network: Optional[str] = None
+    ) -> List[Transfer]:
         """All token events emitted within a transaction
         (``GET /transfers/tx/:txHash``)."""
-        data = self._get(f"/transfers/tx/{tx_hash}")
+        data = self._get(f"/transfers/tx/{tx_hash}", network=network)
         return [Transfer.from_dict(t) for t in data.get("transfers", [])]
 
     # ── Accounts ────────────────────────────────────────────────────────────
     def account_summary(
-        self, address: str, *, contract_id: Optional[str] = None
+        self,
+        address: str,
+        *,
+        contract_id: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> AccountSummary:
         """Per-asset holdings for ``address``
         (``GET /accounts/:address/summary``)."""
         data = self._get(
-            f"/accounts/{address}/summary", {"contractId": contract_id}
+            f"/accounts/{address}/summary",
+            {"contractId": contract_id},
+            network=network,
         )
         return AccountSummary.from_dict(data)
 
@@ -218,6 +273,7 @@ class WraithClient:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         cursor: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> TransferPage:
         """Transfers for ``address`` via the accounts router
         (``GET /accounts/:address/transfers``)."""
@@ -227,6 +283,7 @@ class WraithClient:
                 contract_id, token, event_type, from_ledger, to_ledger,
                 from_date, to_date, limit, offset, cursor,
             ),
+            network=network,
         )
         return TransferPage.from_dict(data)
 
@@ -238,19 +295,21 @@ class WraithClient:
         by: str = "transfers",
         limit: Optional[int] = None,
         offset: Optional[int] = None,
+        network: Optional[str] = None,
     ) -> PopularAssets:
         """The most-active assets in a time window
         (``GET /assets/popular``)."""
         data = self._get(
             "/assets/popular",
             {"window": window, "by": by, "limit": limit, "offset": offset},
+            network=network,
         )
         return PopularAssets.from_dict(data)
 
     # ── Status ──────────────────────────────────────────────────────────────
-    def status(self) -> Status:
+    def status(self, *, network: Optional[str] = None) -> Status:
         """Current indexer progress, lag, and health (``GET /status``)."""
-        data = self._get("/status")
+        data = self._get("/status", network=network)
         return Status.from_dict(data)
 
     # ── NFTs ────────────────────────────────────────────────────────────────
@@ -265,6 +324,7 @@ class WraithClient:
         limit: Optional[int] = None,
         offset: Optional[int] = None,
         cursor: Optional[str] = None,
+        network: Optional[str] = None,
     ) -> NftTransferPage:
         """NFT (token-id) transfer events (``GET /nfts/transfers``)."""
         data = self._get(
@@ -279,19 +339,22 @@ class WraithClient:
                 "offset": offset,
                 "cursor": cursor,
             },
+            network=network,
         )
         return NftTransferPage.from_dict(data)
 
-    def nft_owner(self, contract: str, token_id: str) -> NftOwner:
+    def nft_owner(
+        self, contract: str, token_id: str, *, network: Optional[str] = None
+    ) -> NftOwner:
         """Current owner of a specific NFT ``(contract, token_id)`` pair
         (``GET /nfts/owners/:contract/:token_id``)."""
-        data = self._get(f"/nfts/owners/{contract}/{token_id}")
+        data = self._get(f"/nfts/owners/{contract}/{token_id}", network=network)
         return NftOwner.from_dict(data)
 
     # ── Webhooks ────────────────────────────────────────────────────────────
-    def webhooks(self) -> WebhookSubscriptionList:
+    def webhooks(self, *, network: Optional[str] = None) -> WebhookSubscriptionList:
         """List all registered webhook subscriptions (``GET /webhooks``)."""
-        data = self._get("/webhooks")
+        data = self._get("/webhooks", network=network)
         return WebhookSubscriptionList.from_dict(data)
 
     def webhook_deliveries(
@@ -301,12 +364,14 @@ class WraithClient:
         status: Optional[str] = None,
         limit: Optional[int] = None,
         offset: Optional[int] = None,
+        network: Optional[str] = None,
     ) -> WebhookDeliveryList:
         """Delivery log for a webhook subscription
         (``GET /webhooks/:id/deliveries``)."""
         data = self._get(
             f"/webhooks/{webhook_id}/deliveries",
             {"status": status, "limit": limit, "offset": offset},
+            network=network,
         )
         return WebhookDeliveryList.from_dict(data)
 
@@ -316,17 +381,21 @@ class WraithClient:
         *,
         secret: Optional[str] = None,
         filter: Optional[Dict[str, Any]] = None,
+        network: Optional[str] = None,
     ) -> WebhookSubscription:
         """Register a new webhook subscription (``POST /webhooks``)."""
         data = self._post(
             "/webhooks",
             {"url": url, "secret": secret, "filter": filter},
+            network=network,
         )
         return WebhookSubscription.from_dict(data)
 
-    def delete_webhook(self, webhook_id: int) -> None:
+    def delete_webhook(
+        self, webhook_id: int, *, network: Optional[str] = None
+    ) -> None:
         """Delete a webhook subscription (``DELETE /webhooks/:id``)."""
-        self._delete(f"/webhooks/{webhook_id}")
+        self._delete(f"/webhooks/{webhook_id}", network=network)
 
     # ── Lifecycle ───────────────────────────────────────────────────────────
     def close(self) -> None:

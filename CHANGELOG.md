@@ -6,6 +6,19 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Fixed
+- Discord bot Horizon reads (#386) no longer retry once per RPC endpoint;
+  they use their own helper with at most one retry, and run even with no
+  RPC endpoint configured.
+- Failed SAC lookups (#377) are no longer cached as "not a SAC" until
+  restart; only real answers are cached, failures retry with backoff.
+- NFT metadata (#366) is actually fetched (valid simulation source), and
+  a failed lookup is never saved as an empty answer; stale empty rows are
+  retried after a day.
+- CAP-67 mint/clawback events (#365) in the current layout are decoded
+  instead of dropped, and wrapped (muxed) amounts store the i128 amount
+  instead of `[object Object]`.
+
 ### Added
 - CI pipeline (`.github/workflows/ci.yml`) running Prisma generate, typecheck, and build on every PR
 - Contributor documentation, issue templates, PR template

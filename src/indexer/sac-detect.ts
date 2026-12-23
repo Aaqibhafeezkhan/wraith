@@ -14,11 +14,15 @@
  *   2. Inspect its executable: SACs use `ContractExecutableStellarAsset`, Wasm
  *      tokens use `ContractExecutableWasm(hash)`.
  *
- * Results are immutable for the lifetime of a contract, so they are cached in
- * memory keyed by contract ID.
+ * A real answer (the instance was read, and it is or is not a SAC) is
+ * immutable for the lifetime of a contract, so it is cached in memory keyed
+ * by contract ID. A failed lookup is not an answer and is never cached as
+ * one (#377): this batch is tagged `false` so ingest never blocks, and a
+ * later batch asks again, with a growing wait between tries for a contract
+ * that keeps failing.
  */
 
-import { xdr } from "@stellar/stellar-sdk";
+import { Address, xdr } from "@stellar/stellar-sdk";
 import { getRpc } from "../rpc";
 import { resolveNetwork, type Network } from "../network";
 
@@ -57,36 +61,86 @@ export function instanceValIsSac(val: xdr.ScVal): boolean {
 // ─── Instance fetch ───────────────────────────────────────────────────────────
 
 /**
- * Fetches the decoded contract-instance ScVal for a contract, or null if the
- * contract has no instance entry / the lookup fails. Injectable for testing.
+ * Outcome of one instance lookup. "failed" (the lookup itself did not
+ * complete: timeout, rate limit, RPC error) is expressed separately from
+ * "no-instance" (the lookup completed and the ledger holds no instance
+ * entry for the contract), because only a read instance is a real answer.
  */
-export type InstanceFetcher = (contractId: string) => Promise<xdr.ScVal | null>;
+export type InstanceFetchResult =
+  | { status: "found"; val: xdr.ScVal }
+  | { status: "no-instance" }
+  | { status: "failed" };
+
+/** Fetches a contract's instance entry. Injectable for testing. */
+export type InstanceFetcher = (contractId: string) => Promise<InstanceFetchResult>;
 
 async function fetchInstanceVal(
   contractId: string,
   network?: Network,
-): Promise<xdr.ScVal | null> {
+): Promise<InstanceFetchResult> {
   try {
-    const entry = await getRpc(network).getContractData(
-      contractId,
-      xdr.ScVal.scvLedgerKeyContractInstance(),
+    // getLedgerEntries, not getContractData: the SDK's getContractData wraps
+    // every underlying error (timeout, rate limit, …) in a 404 "not found",
+    // which would make a failed lookup indistinguishable from a missing
+    // entry — exactly the confusion #377 is about. Here a completed call
+    // with no entries is "no-instance" and a throw is "failed".
+    const key = xdr.LedgerKey.contractData(
+      new xdr.LedgerKeyContractData({
+        contract: Address.fromString(contractId).toScAddress(),
+        key: xdr.ScVal.scvLedgerKeyContractInstance(),
+        durability: xdr.ContractDataDurability.persistent(),
+      }),
     );
-    return entry.val.contractData().val();
+    const result = await getRpc(network).getLedgerEntries(key);
+    const entry = result.entries[0];
+    if (!entry) return { status: "no-instance" };
+    return { status: "found", val: entry.val.contractData().val() };
   } catch {
-    // Missing entry, archived state, or RPC error — treat as "not determinable".
-    return null;
+    return { status: "failed" };
   }
 }
 
 // ─── Cached detection ─────────────────────────────────────────────────────────
 
+/** Real answers only: the instance was read and classified. */
 const cache = new Map<string, boolean>();
+
+/**
+ * Unresolved lookups, per contract: how many tries have failed to produce a
+ * real answer, and the earliest time the next try may run. Kept apart from
+ * `cache` so a failure can never be read back as an answer.
+ */
+const failures = new Map<string, { attempts: number; nextRetryAt: number }>();
+
+/**
+ * Wait before retrying a contract whose lookups keep failing, by attempt:
+ * the first failure retries on the very next batch (a single timeout should
+ * heal immediately), then the wait doubles from 5s up to a 5-minute cap so a
+ * persistently failing contract is not looked up on every batch.
+ */
+const RETRY_BASE_MS = 5_000;
+const RETRY_MAX_MS = 300_000;
+
+function retryDelayMs(attempts: number): number {
+  if (attempts <= 1) return 0;
+  return Math.min(RETRY_BASE_MS * 2 ** (attempts - 2), RETRY_MAX_MS);
+}
 
 /** Cache key — namespaced by network so concurrent loops never share entries. */
 const cacheKey = (network: Network, contractId: string) => `${network}:${contractId}`;
 
 /**
- * Detect whether `contractId` is a Stellar Asset Contract. Cached per contract.
+ * Detect whether `contractId` is a Stellar Asset Contract. Real answers are
+ * cached per contract; a failed lookup returns `false` for this batch only
+ * and is retried by a later batch (see the retry wait above).
+ *
+ * A contract with no instance entry is treated like a failure, not a real
+ * "no": an archived/evicted SAC instance also reads as no entry (notably
+ * when backfilling old ledgers), and caching that as `false` would repeat
+ * #377 for exactly the contracts it is about. The cost of retrying is one
+ * backed-off lookup; the cost of caching a wrong "no" is wrong rows until
+ * restart. The interface still reports "no-instance" separately from
+ * "failed" so the two remain distinguishable if that policy ever changes.
  *
  * @param contractId    The C... contract address to classify.
  * @param fetchInstance Override the instance fetcher (used in tests).
@@ -104,11 +158,29 @@ export async function detectSac(
   const cached = cache.get(key);
   if (cached !== undefined) return cached;
 
+  const failure = failures.get(key);
+  if (failure && Date.now() < failure.nextRetryAt) return false;
+
   const fetcher = fetchInstance ?? ((id: string) => fetchInstanceVal(id, net));
-  const val = await fetcher(contractId);
-  const isSac = val !== null && instanceValIsSac(val);
-  cache.set(key, isSac);
-  return isSac;
+  let result: InstanceFetchResult;
+  try {
+    result = await fetcher(contractId);
+  } catch {
+    // A fetcher that throws instead of reporting "failed" is still just a
+    // failed lookup: tag this batch false, never block ingest.
+    result = { status: "failed" };
+  }
+
+  if (result.status === "found") {
+    const isSac = instanceValIsSac(result.val);
+    cache.set(key, isSac);
+    failures.delete(key);
+    return isSac;
+  }
+
+  const attempts = (failure?.attempts ?? 0) + 1;
+  failures.set(key, { attempts, nextRetryAt: Date.now() + retryDelayMs(attempts) });
+  return false;
 }
 
 /**
@@ -149,7 +221,8 @@ export async function tagSacTransfers<T extends { contractId: string; isSac?: bo
   return records;
 }
 
-/** Clear the in-memory SAC cache. Intended for tests. */
+/** Clear the in-memory SAC cache and failure backoff. Intended for tests. */
 export function _clearSacCache(): void {
   cache.clear();
+  failures.clear();
 }

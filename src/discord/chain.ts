@@ -269,12 +269,47 @@ async function horizonOperations(account: string, order: "asc" | "desc", limit: 
 }
 
 /**
+ * Whether a failed Horizon read is worth one more try. A network error
+ * (including our own timeout aborting the fetch) or a 5xx answer may pass;
+ * anything else Horizon said — a 429 included — is an answer, and asking
+ * again straight away would only repeat it. A 404 never reaches here:
+ * {@link horizonOperations} returns `"missing"` for it.
+ */
+function horizonRetryable(error: unknown): boolean {
+  if (error instanceof Error) {
+    const status = /^horizon (\d+)$/.exec(error.message);
+    if (status) return Number(status[1]) >= 500 && Number(status[1]) < 600;
+    return error.name === "AbortError" || error instanceof TypeError;
+  }
+  return false;
+}
+
+/**
+ * Run one Horizon read: one call, one retry at most, `null` when it cannot
+ * be read. Horizon is a single service with one URL, so unlike the RPC
+ * reads it does not go through {@link attempt} — that loop would repeat the
+ * same failing URL once per RPC endpoint, and would never ask Horizon at
+ * all when no RPC endpoint is configured.
+ */
+async function attemptHorizon<T>(read: () => Promise<T>): Promise<T | null> {
+  for (let tries = 0; tries < 2; tries += 1) {
+    try {
+      return await read();
+    } catch (error) {
+      if (!horizonRetryable(error)) return null;
+      // A network error or a 5xx. One more try, then "could not check".
+    }
+  }
+  return null;
+}
+
+/**
  * How many operations the spending account made in the last thirty days,
  * counted up to 200. The spending account is the source of every transaction
  * a Veil wallet sends, so this is the wallet's activity too.
  */
 export async function recentOperationCount(account: string, now = Date.now()): Promise<number | null> {
-  return attempt(async () => {
+  return attemptHorizon(async () => {
     const records = await horizonOperations(account, "desc", 200);
     if (records === "missing") return 0;
     const since = now - THIRTY_DAYS_MS;
@@ -287,7 +322,7 @@ export async function recentOperationCount(account: string, now = Date.now()): P
 
 /** When the spending account first did anything. Null when unknown or unused. */
 export async function firstOperationAt(account: string): Promise<Date | null> {
-  const records = await attempt(() => horizonOperations(account, "asc", 1));
+  const records = await attemptHorizon(() => horizonOperations(account, "asc", 1));
   if (!records || records === "missing" || records.length === 0) return null;
   const at = Date.parse(records[0].created_at ?? "");
   return Number.isFinite(at) ? new Date(at) : null;
