@@ -13,7 +13,6 @@ jest.mock("../tokenCache", () => ({
 jest.mock("../db", () => ({
   getLastIndexedLedger: jest.fn(async () => null),
   setLastIndexedLedger: jest.fn(),
-  pruneOldTransfers: jest.fn(),
 }));
 
 import { initTokenCache } from "../tokenCache";

@@ -30,6 +30,7 @@ dev = ["pytest>=7", "responses>=0.23", "build>=1.0", "twine>=4.0"]
 [project.urls]
 Homepage = "https://github.com/Miracle656/wraith"
 Repository = "https://github.com/Miracle656/wraith"
+Documentation = "https://github.com/Miracle656/wraith/tree/main/clients/python#readme"
 Issues = "https://github.com/Miracle656/wraith/issues"
 
 [tool.hatch.build.targets.wheel]

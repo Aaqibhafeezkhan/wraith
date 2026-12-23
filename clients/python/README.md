@@ -16,10 +16,16 @@ pip install wraith-py
 ```python
 from wraith import WraithClient
 
-client = WraithClient("https://wraith.example.com")
+client = WraithClient(
+    "https://wraith.example.com",
+    network="mainnet",  # optional default ("testnet" or "mainnet")
+    headers={"X-API-Key": "your-key"},  # optional extra headers on every request
+)
 
-# Transfers received by an address
+# Transfers received by an address (uses the client's default network)
 page = client.incoming_transfers("GABC...", limit=100)
+# Override the network for a single call
+testnet_page = client.incoming_transfers("GABC...", network="testnet")
 for transfer in page.transfers:
     # is_sac distinguishes SAC-wrapped classic assets from native Soroban tokens
     print(transfer.contract_id, transfer.amount, transfer.is_sac)
@@ -83,8 +89,9 @@ The full table — every client, and why each gap is open or deliberate — is
 [docs/client-coverage.md](../../docs/client-coverage.md). Change this row and
 that row in the same PR.
 
-Every method here reads the deployment's default network: there is no way to ask
-for the other one (#411), and the error code the API returns is dropped (#410).
+Pass `network="testnet"` or `network="mainnet"` to `WraithClient(...)` to set a
+default network for every call, or pass `network=...` to any method to override
+it for that call. The error code the API returns is still dropped (#410).
 
 All responses are returned as typed dataclasses (`Transfer`, `TransferPage`,
 `AccountSummary`, `AssetHolding`, `PopularAssets`, `PopularAsset`, `Status`,
@@ -101,10 +108,37 @@ pytest
 
 ## Publishing
 
-Builds are published to PyPI from CI on tags matching `pyclient-v*` (see
-`.github/workflows/publish-python-sdk.yml`). To publish manually:
+The `.github/workflows/publish-python-sdk.yml` workflow handles testing, build
+verification, and PyPI publishing via **Trusted Publishing (OIDC)** (no
+long-lived PyPI API token is stored in the repository or GitHub secrets).
+
+### Workflow triggers
+
+| Trigger | Jobs run |
+| ------- | -------- |
+| `push` to `main` | `test` (Python 3.9–3.12) → `build-and-verify` (`python -m build`, `twine check`, clean-venv `pip install`) |
+| `pull_request` (changes under `clients/python/**` or the workflow) | `test` → `build-and-verify` |
+| `workflow_dispatch` (manual) | `test` → `build-and-verify` |
+| `push` of a `pyclient-v*` tag (e.g. `pyclient-v0.1.0`) | `test` → `build-and-verify` → `publish` (PyPI OIDC) |
+
+### Cutting a release
+
+1. Configure `gloam-labs/wraith` as a Trusted Publisher on PyPI for the
+   `wraith-py` project using workflow `publish-python-sdk.yml` and environment
+   `pypi` (one-time maintainer setup).
+2. Ensure `version` in `clients/python/pyproject.toml` and `__version__` in
+   `clients/python/wraith/__init__.py` match the release version.
+3. Tag and push:
 
 ```bash
-python -m build
-twine upload dist/*
+git tag pyclient-v0.1.0
+git push origin pyclient-v0.1.0
+```
+
+4. Confirm the published release installs cleanly in a fresh environment:
+
+```bash
+python -m venv /tmp/verify-wraith
+/tmp/verify-wraith/bin/pip install wraith-py
+/tmp/verify-wraith/bin/python -c "import wraith; print(wraith.__version__)"
 ```

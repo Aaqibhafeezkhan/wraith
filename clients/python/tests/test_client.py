@@ -405,3 +405,121 @@ def test_api_error_raises(client):
 def test_base_url_required():
     with pytest.raises(ValueError):
         WraithClient("")
+
+
+@responses.activate
+def test_default_network_sent_on_every_call():
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json={"transfers": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/accounts/GABC/summary",
+        json={"address": "GABC", "assets": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/assets/popular",
+        json={"window": "24h", "by": "transfers", "total": 0, "assets": []},
+        status=200,
+    )
+
+    with WraithClient(BASE, network="mainnet") as c:
+        c.incoming_transfers("GABC")
+        c.account_summary("GABC")
+        c.popular_assets()
+
+    assert len(responses.calls) == 3
+    for call in responses.calls:
+        assert "network=mainnet" in call.request.url
+
+
+@responses.activate
+def test_per_call_network_overrides_default():
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json={"transfers": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/status",
+        json={"ok": True, "network": "testnet"},
+        status=200,
+    )
+
+    with WraithClient(BASE, network="mainnet") as c:
+        c.incoming_transfers("GABC", network="testnet")
+        c.status()
+
+    assert "network=testnet" in responses.calls[0].request.url
+    assert "network=mainnet" in responses.calls[1].request.url
+
+
+@responses.activate
+def test_no_network_sends_no_network_param(client):
+    responses.add(
+        responses.GET,
+        f"{BASE}/transfers/incoming/GABC",
+        json={"transfers": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/accounts/GABC/summary",
+        json={"address": "GABC", "assets": []},
+        status=200,
+    )
+    responses.add(
+        responses.GET,
+        f"{BASE}/assets/popular",
+        json={"window": "24h", "by": "transfers", "total": 0, "assets": []},
+        status=200,
+    )
+
+    client.incoming_transfers("GABC")
+    client.account_summary("GABC")
+    client.popular_assets()
+
+    for call in responses.calls:
+        assert "network=" not in call.request.url
+
+
+@responses.activate
+def test_invalid_network_raises_before_request(client):
+    with pytest.raises(ValueError, match="Invalid network"):
+        WraithClient(BASE, network="futurenet")
+
+    with pytest.raises(ValueError, match="Invalid network"):
+        client.incoming_transfers("GABC", network="mainet")
+
+    assert len(responses.calls) == 0
+
+
+@responses.activate
+def test_extra_headers_sent_on_every_request():
+    responses.add(
+        responses.GET,
+        f"{BASE}/status",
+        json={"ok": True},
+        status=200,
+    )
+    responses.add(
+        responses.POST,
+        f"{BASE}/webhooks",
+        json={"id": 1, "url": "https://hooks.example.com/test"},
+        status=201,
+    )
+
+    with WraithClient(BASE, headers={"X-API-Key": "secret-key", "X-Custom": "1"}) as c:
+        c.status()
+        c.create_webhook("https://hooks.example.com/test")
+
+    for call in responses.calls:
+        assert call.request.headers["X-API-Key"] == "secret-key"
+        assert call.request.headers["X-Custom"] == "1"

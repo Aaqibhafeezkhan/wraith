@@ -120,6 +120,23 @@ describe("isNftTransferEvent", () => {
     expect(isNftEvent(makeSacEvent())).toBe(false);
   });
 
+  it("returns false for a 4-topic SAC transfer to a muxed address, whose amount is wrapped in a map", () => {
+    const ev: RawEvent = {
+      ...makeSacEvent(),
+      value: xdr.ScVal.scvMap([
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol("amount"),
+          val: nativeToScVal(250_0000000n, { type: "i128" }),
+        }),
+        new xdr.ScMapEntry({
+          key: xdr.ScVal.scvSymbol("to_muxed_id"),
+          val: nativeToScVal(42n, { type: "u64" }),
+        }),
+      ]),
+    };
+    expect(isNftEvent(ev)).toBe(false);
+  });
+
   it.each([
     ["u32", 9, "u32"],
     ["u128", 10n, "u128"],

@@ -12,8 +12,13 @@ import { toDisplayAmount } from "./amount";
 export { toDisplayAmount } from "./amount";
 export { withReadReplicas, withPrimary, disconnectReplicas } from "./db/router";
 
-import { withReadReplicas } from "./db/router";
-import { observeDbQuery } from "./metrics";
+import { withPrimary, withReadReplicas } from "./db/router";
+import {
+  observeDbQuery,
+  recordPruneRowsDeleted,
+  recordPruneSuccess,
+  type PruneTable,
+} from "./metrics";
 
 // ─── Singleton Prisma client ───────────────────────────────────────────────
 // Re-use one connection pool across the process.
@@ -363,7 +368,47 @@ export async function clearBackfillCursor(network?: Network): Promise<void> {
 }
 
 // ─── Data retention ─────────────────────────────────────────────────────────
-const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS ?? "30", 10);
+export const DEFAULT_RETENTION_DAYS = 30;
+
+/** Raw values already warned about, so a bad value warns once, not every run. */
+const warnedRetentionValues = new Set<string>();
+
+/**
+ * The retention window in days, from `RETENTION_DAYS` (#373).
+ *
+ * Read on every call rather than cached at import, like `currentNetwork`, so
+ * the value in force is the one in the environment now. A bad value — not a
+ * whole number, zero, or negative — falls back to the default with one
+ * warning per distinct bad value. It must never mean "delete everything"
+ * (a negative or zero window puts the cutoff in the future) and never mean
+ * "delete nothing, quietly" (the old bare `parseInt` gave `NaN`, an invalid
+ * cutoff date, a throwing delete, and no pruning at all — the disk-full
+ * outage reached by a typo). An unset or empty value is the documented
+ * default, not a typo, so it does not warn.
+ */
+export function resolveRetentionDays(raw: string | undefined = process.env.RETENTION_DAYS): number {
+  if (raw === undefined || raw.trim() === "") return DEFAULT_RETENTION_DAYS;
+
+  const trimmed = raw.trim();
+  const parsed = /^\d+$/.test(trimmed) ? Number(trimmed) : NaN;
+  // The upper bound keeps the cutoff a real date: an absurd window would
+  // overflow Date, throw in the delete, and quietly prune nothing.
+  if (Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 36_500) return parsed;
+
+  if (!warnedRetentionValues.has(raw)) {
+    warnedRetentionValues.add(raw);
+    console.warn(
+      `[prune] Invalid RETENTION_DAYS=${JSON.stringify(raw)} ` +
+        `(expected a positive whole number of days); using default ${DEFAULT_RETENTION_DAYS}.`
+    );
+  }
+  return DEFAULT_RETENTION_DAYS;
+}
+
+/** Test-only: forget which bad `RETENTION_DAYS` values have been warned about. */
+export function _resetRetentionWarnings(): void {
+  warnedRetentionValues.clear();
+}
 
 /**
  * Delete NFT transfer rows older than `cutoff`, except the newest row of each
@@ -386,22 +431,37 @@ const RETENTION_DAYS = parseInt(process.env.RETENTION_DAYS ?? "30", 10);
  * and the subquery, so pruning one chain can neither delete the other's rows
  * nor keep a row because of the other's.
  */
-async function pruneNftTransfers(net: Network, cutoff: Date): Promise<number> {
+async function pruneNftTransfers(
+  net: Network,
+  cutoff: Date,
+  batchSize: number
+): Promise<number> {
+  // Bounded to one batch of ids (#373): the outer delete only touches rows
+  // the inner select picked, so one statement never holds a lock over every
+  // expired row at once. The inner select repeats the age and keep-the-newest
+  // rules, scoped to the same network, so the batch is exactly the oldest
+  // deletable rows and nothing from the other chain can be picked or kept.
   return prisma.$executeRaw`
-    DELETE FROM wraith."NftTransfer" AS t
-    WHERE t."network" = ${net}
-      AND t."ledgerClosedAt" < ${cutoff}
-      AND EXISTS (
-        SELECT 1
-        FROM wraith."NftTransfer" AS newer
-        WHERE newer."network"    = t."network"
-          AND newer."contractId" = t."contractId"
-          AND newer."tokenId"    = t."tokenId"
-          AND (
-            newer."ledger" > t."ledger"
-            OR (newer."ledger" = t."ledger" AND newer."eventId" > t."eventId")
-          )
-      )
+    DELETE FROM wraith."NftTransfer" AS doomed
+    WHERE doomed."id" IN (
+      SELECT t."id"
+      FROM wraith."NftTransfer" AS t
+      WHERE t."network" = ${net}
+        AND t."ledgerClosedAt" < ${cutoff}
+        AND EXISTS (
+          SELECT 1
+          FROM wraith."NftTransfer" AS newer
+          WHERE newer."network"    = t."network"
+            AND newer."contractId" = t."contractId"
+            AND newer."tokenId"    = t."tokenId"
+            AND (
+              newer."ledger" > t."ledger"
+              OR (newer."ledger" = t."ledger" AND newer."eventId" > t."eventId")
+            )
+        )
+      ORDER BY t."id"
+      LIMIT ${batchSize}
+    )
   `;
 }
 
@@ -425,38 +485,230 @@ async function pruneNftTransfers(net: Network, cutoff: Date): Promise<number> {
  * Scoped to one network, like every other bulk delete here: pruning testnet
  * must never delete mainnet history, which is the more expensive of the two to
  * re-index.
+ *
+ * Deletes are batched (#373): at most `batchSize` rows per statement, a short
+ * pause between batches, and a time budget after which the run stops and the
+ * next tick continues where it left off — the rows are still there, still
+ * older than the cutoff, so continuing needs no cursor. Tables take turns one
+ * batch at a time, so a huge backlog in one table cannot starve the others
+ * for the whole budget. Scheduling lives in src/jobs/prune.ts; this function
+ * is one bounded run for one network.
  */
-export async function pruneOldTransfers(network?: Network): Promise<number> {
-  const net = resolveNetwork(network);
-  const cutoff = new Date();
-  cutoff.setDate(cutoff.getDate() - RETENTION_DAYS);
-  const where = { network: net, ledgerClosedAt: { lt: cutoff } };
+export interface PruneOptions {
+  /** Rows per delete statement. Default 5,000. */
+  batchSize?: number;
+  /** Pause between batches, so a long prune yields the database. Default 100ms. */
+  pauseMs?: number;
+  /**
+   * Stop starting new batches after this long and report `complete: false`;
+   * the next run continues. Default five minutes, well inside the hourly tick.
+   */
+  timeBudgetMs?: number;
+  /** Reference time for the cutoff; tests pass a fixed value. */
+  now?: Date;
+  /** Clock for the time budget; tests pass a controllable one. */
+  nowMs?: () => number;
+  /** Pause implementation; tests pass one that records instead of waiting. */
+  sleep?: (ms: number) => Promise<void>;
+}
 
-  // Separate statements rather than one transaction: these are independent
-  // deletes of millions of rows, and holding them open together is what makes a
-  // prune block the indexer that scheduled it.
-  const deleted: Record<string, number> = {};
-  for (const [label, run] of [
-    ["transfers", () => prisma.tokenTransfer.deleteMany({ where })],
-    ["nftTransfers", async () => ({ count: await pruneNftTransfers(net, cutoff) })],
-    ["hostFnLogs", () => prisma.hostFnLog.deleteMany({ where })],
-    ["lpShareTransfers", () => prisma.lpShareTransfer.deleteMany({ where })],
-  ] as const) {
-    deleted[label] = (await run()).count;
+export interface PruneResult {
+  network: Network;
+  retentionDays: number;
+  cutoff: Date;
+  /** Rows deleted by this run, per table. */
+  deletedByTable: Record<PruneTable, number>;
+  total: number;
+  /** False when the time budget stopped the run with rows still to delete. */
+  complete: boolean;
+}
+
+export const PRUNE_BATCH_SIZE = 5_000;
+const PRUNE_PAUSE_MS = 100;
+const PRUNE_TIME_BUDGET_MS = 5 * 60 * 1000;
+
+function positiveOption(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value > 0 ? Math.floor(value) : fallback;
+}
+
+function nonNegativeOption(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isFinite(value) && value >= 0 ? Math.floor(value) : fallback;
+}
+
+/**
+ * One batch from one Prisma table: pick the oldest expired ids, then delete
+ * exactly those. `deleteMany` has no limit, so the id page is what bounds the
+ * statement. The delete re-checks network and age, so a row that changed
+ * between the two statements is never deleted on the strength of the page.
+ * Returns the deleted count and whether the table may still have expired
+ * rows (a full page came back).
+ */
+async function pruneBatch(
+  model: {
+    findMany: (args: {
+      where: { network: Network; ledgerClosedAt: { lt: Date } };
+      select: { id: true };
+      orderBy: { id: "asc" };
+      take: number;
+    }) => Promise<Array<{ id: number }>>;
+    deleteMany: (args: {
+      where: { id: { in: number[] }; network: Network; ledgerClosedAt: { lt: Date } };
+    }) => Promise<{ count: number }>;
+  },
+  net: Network,
+  cutoff: Date,
+  batchSize: number
+): Promise<{ count: number; mayHaveMore: boolean }> {
+  const where = { network: net, ledgerClosedAt: { lt: cutoff } };
+  // From the primary: a replica that is behind would return ids already
+  // deleted, and the job would then stop early for this table.
+  const rows = await withPrimary(
+    async () =>
+      await model.findMany({
+        where,
+        select: { id: true },
+        orderBy: { id: "asc" },
+        take: batchSize,
+      })
+  );
+  if (rows.length === 0) return { count: 0, mayHaveMore: false };
+
+  const { count } = await model.deleteMany({
+    where: { id: { in: rows.map((row) => row.id) }, ...where },
+  });
+  // A full page means there may be another. A short page was the last of the
+  // expired rows, whatever a concurrent writer did to some of them.
+  return { count, mayHaveMore: rows.length >= batchSize };
+}
+
+export async function pruneOldTransfersDetailed(
+  network?: Network,
+  options: PruneOptions = {}
+): Promise<PruneResult> {
+  const net = resolveNetwork(network);
+  const retentionDays = resolveRetentionDays();
+  const now = options.now ?? new Date();
+  const cutoff = new Date(now);
+  cutoff.setDate(cutoff.getDate() - retentionDays);
+
+  const batchSize = positiveOption(options.batchSize, PRUNE_BATCH_SIZE);
+  const pauseMs = nonNegativeOption(options.pauseMs, PRUNE_PAUSE_MS);
+  const timeBudgetMs = positiveOption(options.timeBudgetMs, PRUNE_TIME_BUDGET_MS);
+  const nowMs = options.nowMs ?? Date.now;
+  const sleep =
+    options.sleep ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, ms);
+        timer.unref?.();
+      }));
+
+  // THE list of tables the indexer writes to, in one place, written out by
+  // hand — see the outage note above. A new indexed table must be added here
+  // (and its label to PRUNE_TABLES in src/metrics.ts), or it grows until it
+  // fills the disk. Each entry deletes one bounded batch and says whether
+  // the table may still hold expired rows.
+  const tables: Array<{
+    label: PruneTable;
+    runBatch: () => Promise<{ count: number; mayHaveMore: boolean }>;
+  }> = [
+    {
+      label: "transfers",
+      runBatch: () => pruneBatch(prisma.tokenTransfer, net, cutoff, batchSize),
+    },
+    {
+      label: "nftTransfers",
+      runBatch: async () => {
+        const count = await pruneNftTransfers(net, cutoff, batchSize);
+        return { count, mayHaveMore: count >= batchSize };
+      },
+    },
+    {
+      label: "hostFnLogs",
+      runBatch: () => pruneBatch(prisma.hostFnLog, net, cutoff, batchSize),
+    },
+    {
+      label: "lpShareTransfers",
+      runBatch: () => pruneBatch(prisma.lpShareTransfer, net, cutoff, batchSize),
+    },
+  ];
+
+  const deletedByTable: Record<PruneTable, number> = {
+    transfers: 0,
+    nftTransfers: 0,
+    hostFnLogs: 0,
+    lpShareTransfers: 0,
+  };
+  const remaining = new Set(tables);
+  const startedAt = nowMs();
+  let batches = 0;
+  let complete = true;
+
+  // Round-robin, one batch per table per round. Separate statements rather
+  // than one transaction: these are independent deletes, and holding them
+  // open together is what makes a prune block everything else.
+  while (remaining.size > 0) {
+    for (const table of [...remaining]) {
+      // The budget is checked before starting a batch, never mid-statement,
+      // and the first batch always runs: a budget smaller than one batch
+      // must still make progress, or the prune would report incomplete
+      // forever while deleting nothing.
+      if (batches > 0 && nowMs() - startedAt >= timeBudgetMs) {
+        complete = false;
+        break;
+      }
+      if (batches > 0 && pauseMs > 0) {
+        await sleep(pauseMs);
+        if (nowMs() - startedAt >= timeBudgetMs) {
+          complete = false;
+          break;
+        }
+      }
+
+      const batch = await table.runBatch();
+      const count =
+        Number.isFinite(batch.count) && batch.count > 0 ? Math.floor(batch.count) : 0;
+      const { mayHaveMore } = batch;
+      batches += 1;
+      deletedByTable[table.label] += count;
+      // Counted per batch, not at the end, so progress a later failure or
+      // budget stop interrupts is still reported.
+      recordPruneRowsDeleted(net, table.label, count);
+      if (!mayHaveMore) {
+        remaining.delete(table);
+      } else if (count === 0) {
+        // A full page was picked but none of it deleted — a concurrent
+        // writer got there first. Spinning on the same page would burn the
+        // whole budget; leave the table for the next tick instead.
+        remaining.delete(table);
+        complete = false;
+      }
+    }
+    if (!complete) break;
   }
 
-  const total = Object.values(deleted).reduce((sum, n) => sum + n, 0);
-  if (total > 0) {
-    const detail = Object.entries(deleted)
+  const total = Object.values(deletedByTable).reduce((sum, n) => sum + n, 0);
+  if (complete) recordPruneSuccess(net, now);
+  if (total > 0 || !complete) {
+    const detail = Object.entries(deletedByTable)
       .filter(([, n]) => n > 0)
       .map(([label, n]) => `${label}=${n}`)
       .join(" ");
     console.log(
-      `[prune] Deleted ${total} ${net} rows older than ${RETENTION_DAYS} days (before ${cutoff.toISOString()}): ${detail}`
+      `[prune] Deleted ${total} ${net} rows older than ${retentionDays} days ` +
+        `(before ${cutoff.toISOString()})${detail ? `: ${detail}` : ""}` +
+        (complete ? "" : " — time budget reached, continuing next tick")
     );
   }
 
-  return total;
+  return { network: net, retentionDays, cutoff, deletedByTable, total, complete };
+}
+
+export async function pruneOldTransfers(
+  network?: Network,
+  options: PruneOptions = {}
+): Promise<number> {
+  return (await pruneOldTransfersDetailed(network, options)).total;
 }
 
 // ─── Query helpers ─────────────────────────────────────────────────────────
@@ -660,12 +912,14 @@ export async function getNftMetadata(
   contractId: string,
   tokenId: string,
   network?: Network
-): Promise<{ name: string | null; tokenUri: string | null } | null> {
+): Promise<{ name: string | null; tokenUri: string | null; fetchedAt: Date } | null> {
   return prisma.nftMetadata.findUnique({
     where: {
       network_contractId_tokenId: { network: resolveNetwork(network), contractId, tokenId },
     },
-    select: { name: true, tokenUri: true },
+    // fetchedAt lets enrichment tell a fresh empty row (trusted for a day)
+    // from a stale one left by a past failure (retried) — see #366.
+    select: { name: true, tokenUri: true, fetchedAt: true },
   });
 }
 

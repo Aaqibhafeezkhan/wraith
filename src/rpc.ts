@@ -56,6 +56,44 @@ export function validateNetworkConfig(networks: Network[] = [currentNetwork()]):
   }
 }
 
+// ─── Credential redaction ─────────────────────────────────────────────────────
+/**
+ * Strip URLs from text before it is logged or rethrown.
+ *
+ * Provider RPC endpoints carry the API key in the URL path, and transport
+ * errors commonly embed the request URL in their message — so an error
+ * message is not safe to log verbatim (CONTRIBUTING: never log an RPC URL).
+ * The rest of the message (status, errno, decode complaint) is kept, since
+ * that is the part an operator needs.
+ */
+export function redactRpcUrls(text: string): string {
+  return text.replace(/https?:\/\/[^\s"'<>]+/gi, "[rpc-url-redacted]");
+}
+
+/**
+ * Clean an error in place so that the whole object is safe to log; returns the
+ * same error. URLs are redacted from its message and stack, and the fields an
+ * HTTP client attaches, which repeat the full request URL, are removed.
+ */
+function sanitizeError<T>(err: T): T {
+  if (err instanceof Error) {
+    for (const key of ["message", "stack"] as const) {
+      const text = err[key];
+      if (typeof text !== "string") continue;
+      Object.defineProperty(err, key, {
+        value: redactRpcUrls(text),
+        enumerable: false,
+        configurable: true,
+        writable: true,
+      });
+    }
+    for (const key of ["config", "request", "response", "cause"]) {
+      Reflect.deleteProperty(err, key);
+    }
+  }
+  return err;
+}
+
 // ─── RPC clients, one per network ─────────────────────────────────────────────
 // Cached per network: repeated calls reuse a connection, and two networks can
 // never share one — which was impossible with the previous single singleton.
@@ -216,7 +254,9 @@ export async function fetchEvents(
       filters,
     };
 
-    const resp = await rpc.getEvents(request);
+    const resp = await rpc.getEvents(request).catch((err) => {
+      throw sanitizeError(err);
+    });
 
     // Api.EventResponse.contractId is Contract | undefined.
     // Contract.contractId() returns the C... strkey string.
@@ -247,8 +287,12 @@ export async function fetchEvents(
 // ─── Network tip helper ───────────────────────────────────────────────────────
 export async function getLatestLedger(network?: Network): Promise<number> {
   const rpc = getRpc(network);
-  const resp = await rpc.getLatestLedger();
-  return resp.sequence;
+  try {
+    const resp = await rpc.getLatestLedger();
+    return resp.sequence;
+  } catch (err) {
+    throw sanitizeError(err);
+  }
 }
 
 // ─── Exponential back-off retry ───────────────────────────────────────────────
@@ -265,13 +309,13 @@ export async function withRetry<T>(
       attempt++;
       if (attempt >= maxAttempts) {
         recordRpcError("exhausted");
-        throw err;
+        throw sanitizeError(err);
       }
       recordRpcError("retry");
       const delay = baseDelayMs * 2 ** (attempt - 1);
       console.warn(
         `[rpc] Attempt ${attempt} failed — retrying in ${delay}ms…`,
-        (err as Error).message
+        redactRpcUrls((err as Error).message)
       );
       await new Promise((r) => setTimeout(r, delay));
     }
@@ -349,7 +393,7 @@ export async function fetchEventsSafe(
       return { events, highestLedger: Math.max(startLedger, latestLedger) };
     } catch (err) {
       if (!isXdrError(err)) throw err;
-      console.warn(`[rpc] Skipping ledger ${startLedger} — XDR decode error: ${(err as Error).message}`);
+      console.warn(`[rpc] Skipping ledger ${startLedger} — XDR decode error: ${redactRpcUrls((err as Error).message)}`);
       // A skip is a hole in the index that nothing ever fills in, so it counts:
       // the console line scrolls away, this does not.
       recordSkippedLedger(resolveNetwork(network));
@@ -416,7 +460,9 @@ export async function fetchTokenMetadata(
       const scVal = resp.result!.retval;
       return scValToNative(scVal);
     }
-    throw new Error(`RPC simulation failed for ${method}: ${JSON.stringify(resp)}`);
+    throw new Error(
+      `RPC simulation failed for ${method}: ${redactRpcUrls(JSON.stringify(resp))}`
+    );
   };
 
   const [symbol, decimals, name] = await Promise.all([

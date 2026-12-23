@@ -1460,7 +1460,8 @@ run docs:openapi` (and the deployment's network settings).
 | `CONTRACT_IDS`             | *(all)*       | Comma-separated token contract IDs to watch. Empty = watch all (very heavy on mainnet)        |
 | `LP_POOL_CONTRACT_IDS`     | *(empty)*     | Comma-separated liquidity-pool contract IDs to watch and treat as pools from startup (`LP_POOL_CONTRACT_IDS_TESTNET` / `LP_POOL_CONTRACT_IDS_MAINNET` override per network; empty falls through). |
 | `EVENTS_BATCH_SIZE`        | `10000`       | Max events per RPC call (Stellar RPC hard-cap is 10 000)                                      |
-| `RETENTION_DAYS`           | `30`          | Delete transfers older than N days (keeps DB within free-tier limits)                         |
+| `RETENTION_DAYS`           | `30`          | Delete indexed rows older than N days (keeps DB within free-tier limits). A value that is not a positive whole number falls back to `30` with a warning. |
+| `PRUNE_INTERVAL_MS`        | `3600000`     | How often the retention prune job runs. It prunes every enabled network whether or not its indexer loop started, including under `SKIP_INDEXER=true`, in batches of 5,000 rows. A bad value falls back to the default; it cannot switch pruning off. |
 | `BACKFILL_BATCH_SIZE`      | `5000`        | Rows per keyset page when running `npm run backfill:summaries`                                |
 | `NETWORKS`                 | *(`STELLAR_NETWORK`)* | Comma-separated networks to index in one process, e.g. `testnet,mainnet`. Also the set the API's `?network=` selector accepts. |
 | `PORT`                     | `3000`        | REST API port                                                                                 |
@@ -1479,7 +1480,7 @@ Wraith resolves the RPC endpoint per network:
 
 ### Indexer Source Fallback
 
-With `HORIZON_EVENTS_FALLBACK=true` and a Horizon URL configured (`HORIZON_URL_<NETWORK>` or `HORIZON_URL`), the indexer checks the RPC source first and switches to Horizon when the RPC health check fails. It switches back automatically once RPC becomes healthy again. A Horizon URL on its own does not enable the fallback: `HORIZON_URL_MAINNET` is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.
+With `HORIZON_EVENTS_FALLBACK=true` and a Horizon URL configured (`HORIZON_URL_<NETWORK>` or `HORIZON_URL`), the indexer reads from RPC and switches to Horizon after three failed calls of the same kind in a row. After a cool-down of 60 seconds it tries RPC again and goes back when it answers. The gauge `indexer_active_source{network, source}` shows which one is in use. A Horizon URL on its own does not enable the fallback: `HORIZON_URL_MAINNET` is also the price-lookup endpoint, so setting it for prices must not silently add a second indexing source.
 
 ### Liquidity pools
 
