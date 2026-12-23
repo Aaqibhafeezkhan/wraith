@@ -116,6 +116,60 @@ export function endingsOf(status: string | null | undefined): ProviderEnding[] {
   return c.kind === "ended" ? c.endings : [];
 }
 
+/**
+ * Statuses that are finished when they are the whole status, exactly as
+ * written. For a database query, which cannot split a status into words: it
+ * uses this list to skip most finished rows, and {@link isTerminalOrderStatus}
+ * decides about the rest. Every entry must be terminal for that function too.
+ */
+export const TERMINAL_STATUS_VALUES = [
+  "completed",
+  "complete",
+  "settled",
+  "disbursed",
+  "failed",
+  "timeout",
+  "expired",
+  "refunded",
+  "cancelled",
+  "canceled",
+  "reversed",
+  "rejected",
+  "success",
+  "successful",
+] as const;
+
+/**
+ * Words that say an order went through without naming one of the endings
+ * above. {@link classifyProviderStatus} leaves them `unknown`, so they are not
+ * counted and go to wallet apps as the provider wrote them. Such an order is
+ * finished all the same, and asking the provider about it again finds nothing.
+ */
+const PLAIN_SUCCESS_WORDS: readonly string[] = [
+  "complete",
+  "success",
+  "successful",
+  "successfully",
+];
+
+/**
+ * True when the provider will not change this order again.
+ *
+ * The periodic sweep stops asking about an order on this answer, and the
+ * stuck-orders gauge stops counting it. A status that is still moving
+ * ("refund_pending", "cancel_requested") is never terminal. An unknown one is
+ * not either, unless it plainly says the order went through: the sweep asks a
+ * bounded number of times and then leaves the order to a person, which is the
+ * safe way to be wrong.
+ */
+export function isTerminalOrderStatus(
+  status: string | null | undefined,
+): boolean {
+  const { kind } = classifyProviderStatus(status);
+  if (kind !== "unknown") return kind === "ended";
+  return statusWords(status).some((word) => PLAIN_SUCCESS_WORDS.includes(word));
+}
+
 const UNWIND_ENDINGS: readonly ProviderEnding[] = ["refunded", "reversed"];
 
 /**

@@ -34,7 +34,7 @@ export function rejectContractAddress(res: Response, address: unknown, field: st
       res,
       400,
       "invalid_address",
-      `${field} must be the classic account, not the smart-wallet contract. Linq pays by classic operation, which cannot name a contract as its destination.`,
+      `${field} must be the classic account, not the smart-wallet contract. The provider pays by classic operation, which cannot name a contract as its destination.`,
     );
     return true;
   }

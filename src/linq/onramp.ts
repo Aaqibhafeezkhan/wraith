@@ -64,7 +64,7 @@ const call = linqCall;
 export function assertOnrampNetwork(network: string): void {
   if (network !== "mainnet") {
     throw new LinqError(
-      "Buying with naira is only available on mainnet. Linq has no test environment, so this would move real money against a test wallet.",
+      "Buying with naira is only available on mainnet. The provider has no test environment, so this would move real money against a test wallet.",
       400,
       // Our refusal, not the provider's: without a code of its own this 400
       // falls through to the generic `provider_rejected` fallback, which would
@@ -366,7 +366,7 @@ export async function getOnrampRate(): Promise<number> {
   const value = await call<unknown>("/onramprate", { auth: false, operation: "onramp_rate" });
   const rate = typeof value === "number" ? value : Number(value);
   if (!Number.isFinite(rate) || rate <= 0) {
-    throw new LinqError("Linq returned an unusable onramp rate", 502);
+    throw new LinqError("The provider returned an unusable onramp rate", 502);
   }
   return rate;
 }

@@ -267,14 +267,38 @@ describe("non-JSON error bodies, the same on every rail", () => {
     const err = (await run().catch((e: unknown) => e)) as LinqError;
     expect(err.status).toBe(502);
     // A gateway failure is not the request being rejected (W087).
-    expect(err.message).toBe("Linq returned an error without giving a reason (HTTP 502)");
+    expect(err.message).toBe("The provider returned an error without giving a reason (HTTP 502)");
     expect(err.message).not.toContain("<");
+  });
+
+  // These sentences are ours, and they can reach the person using the wallet.
+  it.each(RAILS)("%s names no company in the words we add ourselves", async (_rail, run) => {
+    const messageOf = async () => ((await run().catch((e: unknown) => e)) as LinqError).message;
+    const messages: string[] = [];
+
+    global.fetch = jest.fn().mockRejectedValue(new TypeError("fetch failed")) as never;
+    messages.push(await messageOf());
+    const aborted = Object.assign(new Error("aborted"), { name: "AbortError" });
+    global.fetch = jest.fn().mockRejectedValue(aborted) as never;
+    messages.push(await messageOf());
+    for (const stub of [reply(200, "not json"), reply(422, "{}"), reply(500, "{}")]) {
+      provider(stub);
+      messages.push(await messageOf());
+    }
+
+    expect(messages).toEqual([
+      "Could not reach the provider",
+      "The provider did not respond in time",
+      "The provider returned a response we could not read",
+      "The provider rejected the request",
+      "The provider returned an error without giving a reason (HTTP 500)",
+    ]);
   });
 
   it.each(RAILS)("%s refuses a plain-text body too long to be a message", async (_rail, run) => {
     provider(reply(500, "x".repeat(201)));
     await expect(run()).rejects.toMatchObject({
-      message: "Linq returned an error without giving a reason (HTTP 500)",
+      message: "The provider returned an error without giving a reason (HTTP 500)",
     });
   });
 });

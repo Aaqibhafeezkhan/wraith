@@ -56,8 +56,8 @@ Every failure is normalized to [`LinqError`](../src/linq/http.ts) (`status`, opt
 | --- | --- | --- | --- |
 | Missing `LINQ_API_KEY` | `500`, `"LINQ_API_KEY is not configured"` | Not reached: the routers answer `503` first | `unavailable` (`error`) |
 | Local `AbortController` timeout | `504`, `code: "provider_timeout"`, `transport: "timeout"` | **No** in `submitCustomerKyc`; **Yes** (once, if budget remains) in `retryOnProviderFailure` | `unavailable` (`timeout`) |
-| Network / DNS / connection error | `502`, `"Could not reach Linq"`, `transport: "unreachable"` | **Yes** in `retryOnProviderFailure` and `submitCustomerKyc` | `unavailable` (`error`) |
-| `2xx` with invalid JSON | `502`, `"Linq returned a response we could not read"` | **Yes** in `retryOnProviderFailure` and in `submitCustomerKyc` | `unavailable` (`error`) |
+| Network / DNS / connection error | `502`, `"Could not reach the provider"`, `transport: "unreachable"` | **Yes** in `retryOnProviderFailure` and `submitCustomerKyc` | `unavailable` (`error`) |
+| `2xx` with invalid JSON | `502`, `"The provider returned a response we could not read"` | **Yes** in `retryOnProviderFailure` and in `submitCustomerKyc` | `unavailable` (`error`) |
 | `429` Rate Limited | `429`, parses `Retry-After` (seconds or HTTP date) | Only if `rateLimitRetries > 0` and `Date.now() + wait < deadline`. Absorbed retries increment `provider_rate_limit_total{disposition="absorbed"}`; surfaced ones increment `disposition="surfaced"`. | `unavailable` (`rate_limited`) when surfaced |
 | `401` / `403` Auth failure | `401` / `403`, parsed `code` & `message` | No (terminal) | `unavailable` (`error`) — shared API key outage |
 | Other `4xx` (e.g. `400`, `404`, `409`) | `4xx`, `code` from `code`/`errorCode`/`error_code`, `message` from `message`/`error`/`msg`/`detail`/`reason` (or `unexplainedFailure`) | No (terminal) — except `provisionCustomer` adopts `existingCustomerRef` | `healthy` (caller validation error, not provider outage) |
@@ -80,7 +80,7 @@ Metrics, money failures and the status sent to clients are read through [`classi
 3. **Ending check** (`ENDING_WORDS`): otherwise, map recognized words to canonical `ProviderEnding` values (`completed`, `settled`, `disbursed`, `failed`, `rejected`, `timeout`, `expired`, `cancelled`, `refunded`, `reversed`). If at least one matches, return `{ kind: "ended", endings }`.
 4. **Fallback**: anything else is `{ kind: "unknown" }` and is passed through untouched without being counted.
 
-One exception: the periodic sweep decides whether an order is finished with its own [`isTerminalOrderStatus`](../src/jobs/orderReconciliation.ts), which has separate word lists.
+The periodic sweep and the stuck-orders gauge ask [`isTerminalOrderStatus`](../src/linq/providerStatus.ts), which is built on the same reading: `moving` is not finished and `ended` is. It adds one thing: an `unknown` status that plainly says the order went through (`complete`, `success`, `successful`, `successfully`) also counts as finished, so the sweep does not ask about it again.
 
 A helper [`isRefundOrReversalInProgress`](../src/linq/providerStatus.ts) detects `moving` statuses that also contain a `refunded` or `reversed` word (e.g. `refund_pending`, `reversal_pending`).
 

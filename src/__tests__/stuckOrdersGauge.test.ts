@@ -211,4 +211,38 @@ describe("non-terminal orders gauge (#274)", () => {
     expect(startStuckOrdersGaugeJob({ intervalMs: 0 })).toBeNull();
     expect(startStuckOrdersGaugeJob({ intervalMs: -1000 })).toBeNull();
   });
+
+  describe("STUCK_ORDERS_GAUGE_INTERVAL_MS", () => {
+    const original = process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS;
+
+    afterEach(() => {
+      if (original === undefined) delete process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS;
+      else process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS = original;
+      jest.restoreAllMocks();
+    });
+
+    it.each([
+      ["", 0],
+      ["1m", 1],
+    ])("refreshes every minute when it is %j", (value, warnings) => {
+      jest.useFakeTimers();
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      const intervalSpy = jest.spyOn(global, "setInterval");
+      process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS = value;
+
+      const handle = startStuckOrdersGaugeJob({
+        db: makeSeededDb({ offrampOrders: [], ngnOrders: [] }),
+      });
+
+      expect(handle).not.toBeNull();
+      expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 60_000);
+      expect(warnSpy).toHaveBeenCalledTimes(warnings);
+      handle?.stop();
+    });
+
+    it("switches the refresh off at 0", () => {
+      process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS = "0";
+      expect(startStuckOrdersGaugeJob()).toBeNull();
+    });
+  });
 });

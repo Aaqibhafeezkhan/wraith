@@ -167,6 +167,7 @@ describe("contract addresses are refused wherever Linq would pay to one", () => 
 
     expect(res.status).toBe(400);
     expect(res.body.error).toMatch(/classic account, not the smart-wallet contract/i);
+    expect(res.body.error).not.toMatch(/linq/i);
     expect(createOnrampOrder).not.toHaveBeenCalled();
   });
 
@@ -963,6 +964,8 @@ describe("falling back to our own record", () => {
     expect(res.status).toBe(200);
     expect(res.body.stale).toBe(true);
     expect(res.body.status).toBe("initiated");
+    // A user can read this sentence, so it names no company.
+    expect(res.body.reason).toBe("The provider is unreachable; this is our last known status");
   });
 
   // The record as `findNgnOrder` returns it: our column names, amounts as
@@ -1115,6 +1118,7 @@ describe("falling back to our own record", () => {
     expect(res.body.providerStatus).toBe("settled");
     // Linq names the stablecoin amount `amount` in a status answer.
     expect(res.body.amount).toBe(6);
+    expect(res.body.reason).toBe("The provider is unreachable; this is our last known status");
     expect(res.body.amountNgn).toBe(8137);
     // The exact key set: the live fields we hold, plus providerStatus and
     // the stale markers. The bank details exist only in the provider's

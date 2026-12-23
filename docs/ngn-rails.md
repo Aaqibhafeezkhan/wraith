@@ -488,7 +488,7 @@ A stale bill (`GET /ngn/bills/:orderId`):
   "billCategory": "airtime",
   "amountNgn": 1000, "amountStableCoin": 0.75,
   "updated": "2026-10-02T18:00:00.000Z",
-  "stale": true, "reason": "Linq is unreachable; this is our last known status" }
+  "stale": true, "reason": "The provider is unreachable; this is our last known status" }
 ```
 
 - `status` is translated exactly as the live route translates it
@@ -505,7 +505,7 @@ A stale onramp order (`GET /ngn/onramp/orders/:orderId`):
 { "orderId": "…", "customerRef": "…",
   "status": "settled", "providerStatus": "settled",
   "amount": 6, "amountNgn": 8137,
-  "stale": true, "reason": "Linq is unreachable; this is our last known status" }
+  "stale": true, "reason": "The provider is unreachable; this is our last known status" }
 ```
 
 - `status` is the recorded word, as the live onramp route sends it, with the
@@ -572,7 +572,7 @@ Default `LINQ_BASE_URL` is
   (`provider_timeout`) on `/offramp/*` and `/ngn/*`.
 - Status reads (`GET /ngn/onramp/orders/:orderId`, `GET /ngn/bills/:orderId`)
   return `200` with `"stale": true` and
-  `"reason": "Linq is unreachable; this is our last known status"`.
+  `"reason": "The provider is unreachable; this is our last known status"`.
 - `provider_calls_total{outcome=~"5xx|timeout"}` climbs on `GET /metrics`, and
   `provider_request_duration_seconds` piles up in the `15`–`40`s buckets.
 - Logs show `[reconcile] could not read ... order <id>` during periodic sweeps.

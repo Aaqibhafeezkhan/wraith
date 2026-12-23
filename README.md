@@ -1712,13 +1712,18 @@ Wraith is the third-party solution that SDF's architecture intentionally encoura
 
 ## Command-Line Interface (CLI)
 
-Wraith includes a lightweight, powerful command-line interface shipped as `@veil/wraith-cli`. It allows developers to query transfer histories, get aggregate token summaries, and stream live Stellar Soroban events directly in their terminal without writing boilerplate.
+Wraith includes a lightweight, powerful command-line interface in the [`cli`](cli/) folder. It allows developers to query transfer histories, get aggregate token summaries, and stream live Stellar Soroban events directly in their terminal without writing boilerplate.
 
-You can run it instantly without installation using `npx`:
+It is not published to npm. Run it from a clone of this repository (Node.js 18 or newer):
 
 ```bash
-npx @veil/wraith-cli --help
+cd cli
+npm ci
+npm link
+wraith --help
 ```
+
+`npm link` puts the `wraith` command on your path. To run it without linking, use `node bin/wraith.js` in place of `wraith`.
 
 ### Configuration
 Set the target Wraith API server via `WRAITH_URL` or `--url` (there is no built-in default host; use `http://localhost:3000` for local development). You can also select a network with `WRAITH_NETWORK` or `--network <testnet|mainnet>`, and configure HTTP timeouts with `--timeout <ms>` (default `15000`). See [cli/README.md](cli/README.md) for full details.
@@ -1735,16 +1740,16 @@ Retrieve transfer histories (transfers, mints, burns, clawbacks) for any Stellar
 
 ```bash
 # Get all transfers for a specific account (pretty ASCII table by default)
-npx @veil/wraith-cli transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+wraith transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
 
 # Filter transfers to a specific token contract
-npx @veil/wraith-cli transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --contract CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM
+wraith transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --contract CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM
 
 # Retrieve only incoming transfers with custom pagination and limit
-npx @veil/wraith-cli transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --direction incoming --limit 10 --offset 0
+wraith transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --direction incoming --limit 10 --offset 0
 
 # Emit parseable JSON for scripts or piping
-npx @veil/wraith-cli transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
+wraith transfers --account GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
 ```
 
 #### 2. Account summaries
@@ -1752,13 +1757,13 @@ Get a grouped summary of token balances, incoming/outgoing flows, and transactio
 
 ```bash
 # View aggregate token statistics for an address
-npx @veil/wraith-cli summary GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+wraith summary GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
 
 # Narrow down the summary to a specific timeframe
-npx @veil/wraith-cli summary GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --from-date 2025-01-01T00:00:00Z --to-date 2025-01-31T23:59:59Z
+wraith summary GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --from-date 2025-01-01T00:00:00Z --to-date 2025-01-31T23:59:59Z
 
 # Get raw JSON output
-npx @veil/wraith-cli summary GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
+wraith summary GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
 ```
 
 #### 3. Live watch (Streaming)
@@ -1766,13 +1771,13 @@ Establish a real-time WebSocket connection to stream new transfers as soon as th
 
 ```bash
 # Stream all incoming/outgoing transfers for a specific address in real time
-npx @veil/wraith-cli watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
+wraith watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF
 
 # Stream live events filtered by a specific token contract
-npx @veil/wraith-cli watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --contract CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM
+wraith watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --contract CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM
 
 # Output live streams as a sequence of raw JSON lines (perfect for logging/scripting)
-npx @veil/wraith-cli watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
+wraith watch GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF --json
 ```
 
 #### 4. Webhook Management
@@ -1780,13 +1785,13 @@ Manage real-time webhook subscriptions:
 
 ```bash
 # List registered webhooks
-npx @veil/wraith-cli webhooks list
+wraith webhooks list
 
 # Register a new webhook url subscribing to specific events
-npx @veil/wraith-cli webhooks create https://your-app.com/webhook --events transfer,mint
+wraith webhooks create https://your-app.com/webhook --events transfer,mint
 
 # Delete a webhook registration
-npx @veil/wraith-cli webhooks delete <webhook-id>
+wraith webhooks delete <webhook-id>
 ```
 
 ***

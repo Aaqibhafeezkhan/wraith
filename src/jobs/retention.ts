@@ -1,4 +1,7 @@
 import { prisma } from "../db";
+import { readJobIntervalMs } from "../utils/env";
+
+const DEFAULT_RETENTION_INTERVAL_MS = 6 * 60 * 60 * 1000;
 
 export type PartitionMetadata = {
   name: string;
@@ -206,10 +209,11 @@ export async function runPartitionRetentionJob(options?: {
 }
 
 export function startPartitionRetentionJob(): NodeJS.Timeout | null {
-  const intervalMs = parseInt(process.env.PARTITION_RETENTION_INTERVAL_MS ?? `${6 * 60 * 60 * 1000}`, 10);
-  if (Number.isNaN(intervalMs) || intervalMs <= 0) {
-    return null;
-  }
+  const intervalMs = readJobIntervalMs(
+    "PARTITION_RETENTION_INTERVAL_MS",
+    DEFAULT_RETENTION_INTERVAL_MS,
+  );
+  if (intervalMs === null) return null;
 
   void runPartitionRetentionJob().catch((error) => {
     console.error("[retention] Job failed:", error);

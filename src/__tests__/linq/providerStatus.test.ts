@@ -6,6 +6,8 @@ import { isFailureStatus } from "../../linq/moneyFailures";
 import {
   classifyProviderStatus,
   isRefundOrReversalInProgress,
+  isTerminalOrderStatus,
+  TERMINAL_STATUS_VALUES,
 } from "../../linq/providerStatus";
 import { terminalStatusOf } from "../../metrics";
 
@@ -196,6 +198,53 @@ describe("classifyProviderStatus", () => {
       endings: ["timeout", "completed"],
     });
   });
+});
+
+/**
+ * What the sweep and the stuck-orders gauge ask. It must never contradict the
+ * classification above it: an order that is still moving is not finished.
+ */
+describe("isTerminalOrderStatus", () => {
+  it.each(ENDINGS.map(([status]) => status))("%s is finished", (status) => {
+    expect(isTerminalOrderStatus(status)).toBe(true);
+  });
+
+  it.each([...STILL_MOVING, "refund_requested", "initiated", "not_completed"])(
+    "%s is not finished",
+    (status) => {
+      expect(isTerminalOrderStatus(status)).toBe(false);
+    },
+  );
+
+  it.each([
+    "complete",
+    "disbursement_complete",
+    "success",
+    "successful",
+    "Paid successfully",
+  ])("%s says the order went through, so it is finished", (status) => {
+    expect(classifyProviderStatus(status).kind).toBe("unknown");
+    expect(isTerminalOrderStatus(status)).toBe(true);
+  });
+
+  it.each(["on_hold", "nonrefundable", "incomplete", "unsuccessful", ""])(
+    "%j is unknown, so it is not finished",
+    (status) => {
+      expect(isTerminalOrderStatus(status)).toBe(false);
+    },
+  );
+
+  it("does not take a missing status for a finished one", () => {
+    expect(isTerminalOrderStatus(null)).toBe(false);
+    expect(isTerminalOrderStatus(undefined)).toBe(false);
+  });
+
+  it.each(TERMINAL_STATUS_VALUES)(
+    "agrees that %s, which queries leave out, is finished",
+    (status) => {
+      expect(isTerminalOrderStatus(status)).toBe(true);
+    },
+  );
 });
 
 describe("isRefundOrReversalInProgress", () => {

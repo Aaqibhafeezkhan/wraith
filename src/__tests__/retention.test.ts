@@ -273,15 +273,32 @@ describe("Partition retention unit tests (#294)", () => {
       jest.useRealTimers();
     });
 
-    it("returns null if interval is disabled or invalid", () => {
+    it("returns null if the interval is switched off", () => {
       process.env.PARTITION_RETENTION_INTERVAL_MS = "0";
       expect(startPartitionRetentionJob()).toBeNull();
 
       process.env.PARTITION_RETENTION_INTERVAL_MS = "-100";
       expect(startPartitionRetentionJob()).toBeNull();
+    });
 
-      process.env.PARTITION_RETENTION_INTERVAL_MS = "invalid";
-      expect(startPartitionRetentionJob()).toBeNull();
+    it.each([
+      ["empty, as docker-compose passes it when it is not set", "", 0],
+      ["not a number of milliseconds", "6h", 1],
+    ])("runs every six hours when the setting is %s", (_label, value, warnings) => {
+      (prisma.$queryRaw as jest.Mock).mockResolvedValue([]);
+      const warnSpy = jest.spyOn(console, "warn").mockImplementation(() => {});
+      const intervalSpy = jest.spyOn(global, "setInterval");
+
+      process.env.PARTITION_RETENTION_INTERVAL_MS = value;
+      const timer = startPartitionRetentionJob();
+
+      expect(timer).not.toBeNull();
+      expect(intervalSpy).toHaveBeenCalledWith(expect.any(Function), 6 * 60 * 60 * 1000);
+      expect(warnSpy).toHaveBeenCalledTimes(warnings);
+
+      if (timer) clearInterval(timer);
+      intervalSpy.mockRestore();
+      warnSpy.mockRestore();
     });
 
     it("schedules recurring retention job when interval is positive", () => {

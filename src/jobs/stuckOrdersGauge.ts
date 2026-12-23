@@ -8,7 +8,7 @@
 
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
-import { classifyProviderStatus } from "../linq/providerStatus";
+import { isTerminalOrderStatus, TERMINAL_STATUS_VALUES } from "../linq/providerStatus";
 import {
   ORDER_AGE_BUCKETS,
   ORDER_RAILS,
@@ -16,35 +16,12 @@ import {
   type OrderAgeBucket,
   type OrderRail,
 } from "../metrics";
-import { isTerminalOrderStatus } from "./orderReconciliation";
+import { readJobIntervalMs } from "../utils/env";
 
 export const DEFAULT_STUCK_ORDERS_INTERVAL_MS = 60_000;
 
 const ONE_HOUR_MS = 60 * 60 * 1000;
 const ONE_DAY_MS = 24 * ONE_HOUR_MS;
-
-/**
- * Exact lower-cased terminal status strings filtered out in SQL before grouping
- * so the database skips the bulk of historical settled/failed rows. Compound or
- * unusual statuses are still classified in TypeScript via
- * {@link isNonTerminalOrderStatus}.
- */
-const SQL_TERMINAL_STATUSES = [
-  "completed",
-  "complete",
-  "settled",
-  "disbursed",
-  "failed",
-  "timeout",
-  "expired",
-  "refunded",
-  "cancelled",
-  "canceled",
-  "reversed",
-  "rejected",
-  "success",
-  "successful",
-] as const;
 
 export type NonTerminalOrderCounts = Record<OrderRail, Record<OrderAgeBucket, number>>;
 
@@ -75,10 +52,7 @@ export interface StartStuckOrdersGaugeOptions {
 
 /** True when an order status is not yet terminal. */
 export function isNonTerminalOrderStatus(status: string | null | undefined): boolean {
-  const classified = classifyProviderStatus(status);
-  if (classified.kind === "moving") return true;
-  if (classified.kind === "ended") return false;
-  return !isTerminalOrderStatus(status ?? "");
+  return !isTerminalOrderStatus(status);
 }
 
 function emptyCounts(): NonTerminalOrderCounts {
@@ -109,6 +83,8 @@ export async function refreshNonTerminalOrdersGauge(
   const oneHourAgo = new Date(now.getTime() - ONE_HOUR_MS);
   const oneDayAgo = new Date(now.getTime() - ONE_DAY_MS);
 
+  // The exact terminal statuses are left out in SQL, so the database skips the
+  // bulk of finished orders. Compound or unusual ones are read below.
   const rows = await db.$queryRaw<StuckOrderQueryRow[]>(Prisma.sql`
     SELECT
       rail,
@@ -122,14 +98,14 @@ export async function refreshNonTerminalOrdersGauge(
     FROM (
       SELECT 'offramp'::text AS rail, status, "createdAt"
       FROM wraith."OfframpOrder"
-      WHERE LOWER(TRIM(status)) NOT IN (${Prisma.join(SQL_TERMINAL_STATUSES)})
+      WHERE LOWER(TRIM(status)) NOT IN (${Prisma.join(TERMINAL_STATUS_VALUES)})
       UNION ALL
       SELECT
         CASE WHEN kind = 'bill' THEN 'bills' ELSE 'onramp' END AS rail,
         status,
         "createdAt"
       FROM wraith."NgnOrder"
-      WHERE LOWER(TRIM(status)) NOT IN (${Prisma.join(SQL_TERMINAL_STATUSES)})
+      WHERE LOWER(TRIM(status)) NOT IN (${Prisma.join(TERMINAL_STATUS_VALUES)})
     ) AS orders
     GROUP BY rail, status, age_bucket
   `);
@@ -156,13 +132,8 @@ export function startStuckOrdersGaugeJob(
 ): { stop: () => void } | null {
   const intervalMs =
     options.intervalMs ??
-    parseInt(
-      process.env.STUCK_ORDERS_GAUGE_INTERVAL_MS ?? `${DEFAULT_STUCK_ORDERS_INTERVAL_MS}`,
-      10,
-    );
-  if (Number.isNaN(intervalMs) || intervalMs <= 0) {
-    return null;
-  }
+    readJobIntervalMs("STUCK_ORDERS_GAUGE_INTERVAL_MS", DEFAULT_STUCK_ORDERS_INTERVAL_MS);
+  if (intervalMs === null || intervalMs <= 0) return null;
 
   let running = false;
   const run = () => {

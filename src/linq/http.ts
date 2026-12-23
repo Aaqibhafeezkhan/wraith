@@ -242,6 +242,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /**
  * The message for a failure whose body gave no reason a person could read.
  *
+ * It names nobody: this sentence can reach a user, who only knows the wallet.
+ *
  * It says what is known and nothing more. A 4xx is the provider refusing the
  * request, so "rejected" is simply true; a 5xx is the provider failing, and
  * calling that a rejection tells the user their request was at fault — a cause
@@ -252,10 +254,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  */
 export function unexplainedFailure(status: number, code?: string): string {
   if (status >= 400 && status < 500) {
-    return code ? `Linq rejected the request (${code})` : "Linq rejected the request";
+    return code ? `The provider rejected the request (${code})` : "The provider rejected the request";
   }
   const detail = code ? `HTTP ${status}, ${code}` : `HTTP ${status}`;
-  return `Linq returned an error without giving a reason (${detail})`;
+  return `The provider returned an error without giving a reason (${detail})`;
 }
 
 /** The first of `values` that is a non-empty string, trimmed, or undefined. */
@@ -368,12 +370,12 @@ async function attempt<T>(
     const waited = Date.now() - startedAt;
     if (err instanceof Error && err.name === "AbortError") {
       console.warn(`[linq] timeout after ${waited}ms calling ${path}`);
-      throw withTransport(new LinqError("Linq did not respond in time", 504, "provider_timeout"), "timeout");
+      throw withTransport(new LinqError("The provider did not respond in time", 504, "provider_timeout"), "timeout");
     }
     console.warn(
       `[linq] unreachable after ${waited}ms calling ${path}: ${err instanceof Error ? err.message : String(err)}`,
     );
-    throw withTransport(new LinqError("Could not reach Linq", 502), "unreachable");
+    throw withTransport(new LinqError("Could not reach the provider", 502), "unreachable");
   } finally {
     clearTimeout(timer);
   }
@@ -384,7 +386,7 @@ async function attempt<T>(
   try {
     parsed = text ? JSON.parse(text) : {};
   } catch {
-    if (response.ok) throw new LinqError("Linq returned a response we could not read", 502);
+    if (response.ok) throw new LinqError("The provider returned a response we could not read", 502);
     // Not JSON. A short plain-text body usually *is* the reason — "Rate limit
     // exceeded, please wait", "NIN already used" — and discarding it left the
     // KYC screen with nothing to say. An HTML page is a document, not a
@@ -456,7 +458,7 @@ export async function linqCall<T>(path: string, options: LinqCallOptions): Promi
     for (let tried = 0; ; tried++) {
       const remaining = deadline - Date.now();
       if (remaining <= 0) {
-        throw withTransport(new LinqError("Linq did not respond in time", 504, "provider_timeout"), "timeout");
+        throw withTransport(new LinqError("The provider did not respond in time", 504, "provider_timeout"), "timeout");
       }
 
       try {

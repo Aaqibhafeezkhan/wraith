@@ -22,81 +22,14 @@ import { getOfframpStatus } from "../linq/client";
 import { reconcileNgnOrder } from "../linq/ngnOrders";
 import { reconcileOfframpOrder } from "../linq/offrampOrders";
 import { getOnrampStatus } from "../linq/onramp";
+import { isTerminalOrderStatus, TERMINAL_STATUS_VALUES } from "../linq/providerStatus";
+import { readJobIntervalMs } from "../utils/env";
 
 const DEFAULT_AGE_MS = 5 * 60 * 1000;
 const DEFAULT_PAGE_SIZE = 25;
 const DEFAULT_MAX_PROVIDER_CALLS = 10;
 const DEFAULT_MAX_ATTEMPTS = 5;
 const DEFAULT_INTERVAL_MS = 60 * 1000;
-
-const TERMINAL_STATUS_VALUES = [
-  "completed",
-  "complete",
-  "settled",
-  "disbursed",
-  "failed",
-  "timeout",
-  "expired",
-  "refunded",
-  "cancelled",
-  "canceled",
-  "reversed",
-  "rejected",
-  "success",
-  "successful",
-];
-
-const TERMINAL_MARKERS = [
-  "settled",
-  "disbursed",
-  "completed",
-  "complete",
-  "failed",
-  "timeout",
-  "expire",
-  "refund",
-  "cancel",
-  "revers",
-  "reject",
-  "success",
-];
-
-/**
- * Segments that say the order is still moving, whatever else the status says.
- * Checked before the terminal markers so a compound status is read by its
- * tense rather than by whichever word appears in it.
- */
-const NON_TERMINAL_SEGMENTS = [
-  "pending",
-  "processing",
-  "awaiting",
-  "queued",
-  "initiated",
-  "progress",
-  "not",
-];
-
-/**
- * True when Linq will not change this order again.
- *
- * Matched segment by segment, not by substring. A plain `includes` reads
- * "incomplete" as "complete" and "refund_pending" as "refund", and because a
- * terminal status resets the attempt counter, such an order would be re-checked
- * on every sweep forever and never reach `needsHuman` — the unbounded polling
- * this job exists to prevent.
- */
-export function isTerminalOrderStatus(status: string): boolean {
-  const normalised = status.trim().toLowerCase();
-  if (!normalised) return false;
-  if (TERMINAL_STATUS_VALUES.includes(normalised)) return true;
-
-  const segments = normalised.split(/[^a-z]+/).filter(Boolean);
-  if (segments.some((segment) => NON_TERMINAL_SEGMENTS.includes(segment))) return false;
-
-  return segments.some((segment) =>
-    TERMINAL_MARKERS.some((marker) => segment === marker || segment.startsWith(marker)),
-  );
-}
 
 export interface ReconcileOrdersOptions {
   /** Reference time; tests pass a fixed value. Defaults to `new Date()`. */
@@ -143,7 +76,7 @@ async function candidates(
   const where = {
     needsHuman: false,
     reconciliationAttempts: { lt: maxAttempts },
-    status: { notIn: TERMINAL_STATUS_VALUES },
+    status: { notIn: [...TERMINAL_STATUS_VALUES] },
     createdAt: { lt: cutoff },
   };
   const orderBy = { createdAt: "asc" as const };
@@ -355,14 +288,13 @@ export async function runOrderReconciliationJob(
   return result;
 }
 
+/**
+ * Start the sweep: one run now, then on its own timer. Returns `null` when it
+ * is switched off with `ORDER_RECONCILIATION_INTERVAL_MS=0`.
+ */
 export function startOrderReconciliationJob(): NodeJS.Timeout | null {
-  const intervalMs = parseInt(
-    process.env.ORDER_RECONCILIATION_INTERVAL_MS ?? `${DEFAULT_INTERVAL_MS}`,
-    10,
-  );
-  if (Number.isNaN(intervalMs) || intervalMs <= 0) {
-    return null;
-  }
+  const intervalMs = readJobIntervalMs("ORDER_RECONCILIATION_INTERVAL_MS", DEFAULT_INTERVAL_MS);
+  if (intervalMs === null) return null;
 
   // A sweep is slowest exactly when the provider is struggling, which is when
   // the interval is most likely to fire again before it finishes. Two

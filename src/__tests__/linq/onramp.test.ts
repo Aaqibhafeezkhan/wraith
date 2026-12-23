@@ -61,6 +61,7 @@ describe("assertOnrampNetwork", () => {
     } catch (err) {
       expect((err as LinqError).status).toBe(400);
       expect((err as LinqError).message).toMatch(/only available on mainnet/i);
+      expect((err as LinqError).message).not.toMatch(/linq/i);
     }
   });
 });
@@ -438,7 +439,7 @@ describe("call() error parsing", () => {
       .fn()
       .mockResolvedValue(raw(502, "<html><body>502 Bad Gateway</body></html>")) as never;
     const err = await submitCustomerKyc("veil_abc", "12345678901").catch((e) => e);
-    expect(err.message).toBe("Linq returned an error without giving a reason (HTTP 502)");
+    expect(err.message).toBe("The provider returned an error without giving a reason (HTTP 502)");
     expect(err.message).not.toContain("<html>");
   });
 
@@ -451,7 +452,7 @@ describe("call() error parsing", () => {
       .fn()
       .mockResolvedValue(raw(422, JSON.stringify({ code: "nin_name_mismatch" }))) as never;
     const err = await submitCustomerKyc("veil_abc", "12345678901").catch((e) => e);
-    expect(err.message).toBe("Linq rejected the request (nin_name_mismatch)");
+    expect(err.message).toBe("The provider rejected the request (nin_name_mismatch)");
     expect(err.code).toBe("nin_name_mismatch");
   });
 
@@ -473,14 +474,14 @@ describe("call() error parsing", () => {
     global.fetch = jest.fn().mockResolvedValue(raw(500, JSON.stringify({ ok: false }))) as never;
     const err = await submitCustomerKyc("veil_abc", "12345678901").catch((e) => e);
     expect(err).toBeInstanceOf(LinqError);
-    expect(err.message).toBe("Linq returned an error without giving a reason (HTTP 500)");
+    expect(err.message).toBe("The provider returned an error without giving a reason (HTTP 500)");
     expect(err.code).toBeUndefined();
   });
 
   it("still calls a reasonless 4xx a rejection, because it is one", async () => {
     global.fetch = jest.fn().mockResolvedValue(raw(422, JSON.stringify({ ok: false }))) as never;
     const err = await submitCustomerKyc("veil_abc", "12345678901").catch((e) => e);
-    expect(err.message).toBe("Linq rejected the request");
+    expect(err.message).toBe("The provider rejected the request");
   });
 });
 

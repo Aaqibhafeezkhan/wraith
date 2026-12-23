@@ -94,7 +94,7 @@
       },
       "veil": {
         "status": 502,
-        "body": { "error": "Linq returned an error without giving a reason (HTTP 503, kyc_queue_unavailable)", "code": "kyc_queue_unavailable" }
+        "body": { "error": "The provider returned an error without giving a reason (HTTP 503, kyc_queue_unavailable)", "code": "kyc_queue_unavailable" }
       }
     },
     {
@@ -104,7 +104,7 @@
       "veil": {
         "status": 502,
         "body": {
-          "error": "Linq returned an error without giving a reason (HTTP 500)",
+          "error": "The provider returned an error without giving a reason (HTTP 500)",
           "code": "provider_error"
         }
       }
@@ -115,7 +115,7 @@
       "provider": { "status": 422, "body": { "ok": false } },
       "veil": {
         "status": 422,
-        "body": { "error": "Linq rejected the request", "code": "provider_rejected" }
+        "body": { "error": "The provider rejected the request", "code": "provider_rejected" }
       }
     },
     {
@@ -125,7 +125,7 @@
       "veil": {
         "status": 502,
         "body": {
-          "error": "Linq returned an error without giving a reason (HTTP 500)",
+          "error": "The provider returned an error without giving a reason (HTTP 500)",
           "code": "provider_error"
         }
       }
@@ -137,7 +137,7 @@
       "veil": {
         "status": 502,
         "body": {
-          "error": "Linq returned an error without giving a reason (HTTP 502)",
+          "error": "The provider returned an error without giving a reason (HTTP 502)",
           "code": "provider_error"
         }
       }
@@ -149,7 +149,7 @@
       "veil": {
         "status": 502,
         "body": {
-          "error": "Linq returned an error without giving a reason (HTTP 502)",
+          "error": "The provider returned an error without giving a reason (HTTP 502)",
           "code": "provider_error"
         }
       }

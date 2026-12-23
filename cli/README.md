@@ -1,16 +1,10 @@
-# Wraith CLI (`@veil/wraith-cli`)
+# Wraith CLI
 
 Command-line client for querying token transfers, account summaries, live WebSocket streams, and webhooks from a Wraith server.
 
 ## Install
 
-Run directly with `npx`:
-
-```bash
-npx @veil/wraith-cli --help
-```
-
-Or install from this repository for local development:
+The CLI is not published to npm. Run it from a clone of this repository:
 
 ```bash
 cd cli

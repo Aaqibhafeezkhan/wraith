@@ -126,7 +126,7 @@ async function fallbackToRecordedOrder(
   const recorded = await findNgnOrder(network, customerRef, orderId).catch(() => null);
   if (!recorded) return false;
 
-  const reason = "Linq is unreachable; this is our last known status";
+  const reason = "The provider is unreachable; this is our last known status";
 
   if (kind === "bill") {
     res.json({
